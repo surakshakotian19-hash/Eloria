@@ -2,7 +2,7 @@
 
 ## Root Files
 - `database_setup.sql`, `database_phase2_customer.sql`
-- `package.json`, `package-lock.json`, `vite.config.js`, `eslint.config.js`, `.prettierrc.json`, `.prettierignore`, `.env.example`, `.gitignore`, `index.html`
+- `package.json`, `package-lock.json`, `vite.config.js`, `vercel.json`, `eslint.config.js`, `.prettierrc.json`, `.prettierignore`, `.env.example`, `.gitignore`, `index.html`
 
 ## Source (`src/`)
 - `src/main.jsx`, `src/App.jsx`, `src/App.test.jsx`
