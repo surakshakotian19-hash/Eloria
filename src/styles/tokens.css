@@ -1,0 +1,35 @@
+:root {
+  /* Core Palette — ref/DESIGN (1).md Section 3.1 */
+  --color-ivory-50: #faf8f4;
+  --color-ivory-100: #f4f0e8;
+  --color-cream-200: #e9e0d3;
+  --color-sand-300: #d7c8b5;
+  --color-taupe-400: #b5a38e;
+  --color-champagne-500: #c4a878;
+  --color-olive-700: #514d38;
+  --color-olive-800: #3f3c2b;
+  --color-brown-800: #40372f;
+  --color-brown-600: #75685b;
+  --color-white: #ffffff;
+
+  /* Semantic Colours — ref/DESIGN (1).md Section 3.2 */
+  --color-text-primary: #40372f;
+  --color-text-secondary: #75685b;
+  --color-text-muted: #918578;
+  --color-surface-page: #faf8f4;
+  --color-surface-card: #ffffff;
+  --color-surface-soft: #f4f0e8;
+  --color-border-subtle: #e5ded3;
+  --color-accent-primary: #514d38;
+  --color-accent-metallic: #c4a878;
+  --color-success: #496b55;
+  --color-error: #a34f46;
+
+  /* Typography — ref/DESIGN (1).md Section 4 */
+  --font-display: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+
+  /* Spacing & Layout */
+  --container-max: 1380px;
+  --shadow-soft: 0 4px 18px rgba(64, 55, 47, 0.06);
+}

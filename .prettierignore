@@ -1,0 +1,6 @@
+dist
+node_modules
+coverage
+ref
+.ai
+database_setup.sql
