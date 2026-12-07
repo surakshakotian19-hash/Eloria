@@ -92,3 +92,23 @@ export function validateReviewInput({ rating, title, body }) {
   }
   return null;
 }
+
+export function validateGstin(gstin) {
+  const clean = String(gstin || '')
+    .trim()
+    .toUpperCase();
+  if (!clean) return null;
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(clean)) {
+    return 'GSTIN must be a valid 15-character Indian GST identification number.';
+  }
+  return null;
+}
+
+export function validateHsnCode(hsn) {
+  const clean = String(hsn || '').trim();
+  if (!clean) return null;
+  if (!/^[0-9]{4,8}$/.test(clean)) {
+    return 'HSN/SAC code must be 4 to 8 numeric digits.';
+  }
+  return null;
+}

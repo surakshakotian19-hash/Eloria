@@ -280,3 +280,76 @@ export function ForgotPasswordPage() {
     </section>
   );
 }
+
+export function ResetPasswordPage() {
+  const navigate = useNavigate();
+  const { notify } = useStorefront();
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError(null);
+    if (password.length < 8) {
+      setError('New password must be at least 8 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await customerAuthService.updatePassword(password);
+      notify('success', 'Your password has been updated.');
+      navigate('/account', { replace: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reset password.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <section className="mx-auto max-w-md px-4 py-14">
+      <div className="rounded-xl border border-border-subtle bg-surface-card p-8 shadow-soft">
+        <p className="eyebrow">Account Recovery</p>
+        <h1 className="mt-1 text-3xl">Set New Password</h1>
+        {error && (
+          <div role="alert" className="mt-4 rounded border border-error p-3 text-xs text-error">
+            {error}
+          </div>
+        )}
+        <form onSubmit={handleSubmit} className="mt-6 grid gap-4 text-xs">
+          <label className="grid gap-1 font-semibold">
+            New Password (8+ characters)
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="min-h-[42px] rounded border border-sand-300 bg-surface-page px-3 text-sm font-normal"
+            />
+          </label>
+          <label className="grid gap-1 font-semibold">
+            Confirm New Password
+            <input
+              type="password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className="min-h-[42px] rounded border border-sand-300 bg-surface-page px-3 text-sm font-normal"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="min-h-[44px] cursor-pointer rounded-full bg-olive-700 px-6 font-semibold text-ivory-50"
+          >
+            {submitting ? 'Updating...' : 'Update Password'}
+          </button>
+        </form>
+      </div>
+    </section>
+  );
+}

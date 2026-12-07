@@ -96,6 +96,10 @@ export function StorefrontProvider({ children }) {
           }`,
           mrpMinor: row.variant.mrp_minor,
           unitPriceMinor: row.variant.selling_price_minor,
+          hsnCode: row.variant.product.hsn_code || '',
+          taxConfig: row.variant.product.tax_config?.is_active
+            ? row.variant.product.tax_config
+            : null,
           fulfilmentType: row.variant.product.fulfilment_type,
           availableStock: getVariantAvailableStock(
             row.variant,
@@ -174,6 +178,8 @@ export function StorefrontProvider({ children }) {
         }`,
         mrpMinor: variant.mrp_minor,
         unitPriceMinor: variant.selling_price_minor,
+        hsnCode: product.hsn_code || '',
+        taxConfig: product.tax_config?.is_active ? product.tax_config : null,
         fulfilmentType: product.fulfilment_type,
         availableStock: available,
         imageUrl: img?.public_url ?? '',

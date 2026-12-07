@@ -2,7 +2,12 @@ import { useState } from 'react';
 import { EmptyState, PanelCard, StatusBadge } from '../../components/AdminUI';
 import { bpsToPercent, formatINR, percentToBps, toMinorUnits } from '../../lib/money';
 import { hasPermission } from '../../lib/rbac';
-import { validateCouponInput, validateTaxSplit } from '../../lib/validators';
+import {
+  validateCouponInput,
+  validateGstin,
+  validateHsnCode,
+  validateTaxSplit,
+} from '../../lib/validators';
 import { adminService } from '../../services/adminService';
 
 export function TaxShippingSection({
@@ -21,6 +26,10 @@ export function TaxShippingSection({
   // Tax form
   const [taxName, setTaxName] = useState('');
   const [hsnCode, setHsnCode] = useState('');
+  const [taxCategory, setTaxCategory] = useState('fine_jewellery');
+  const [pricingMode, setPricingMode] = useState('exclusive');
+  const [roundingMode, setRoundingMode] = useState('half_up');
+  const [appliesToShipping, setAppliesToShipping] = useState(false);
   const [gstPercent, setGstPercent] = useState('0');
   const [cgstPercent, setCgstPercent] = useState('0');
   const [sgstPercent, setSgstPercent] = useState('0');
@@ -34,6 +43,10 @@ export function TaxShippingSection({
   const [flatFeeInr, setFlatFeeInr] = useState('0');
   const [freeOverInr, setFreeOverInr] = useState('');
   const [dispatchDays, setDispatchDays] = useState('');
+  const [deliveryEtaLabel, setDeliveryEtaLabel] = useState('');
+  const [mtoExtraDays, setMtoExtraDays] = useState('0');
+  const [codFeeInr, setCodFeeInr] = useState('0');
+  const [pincodeRulesJson, setPincodeRulesJson] = useState('');
 
   // Coupon form
   const [couponCode, setCouponCode] = useState('');
@@ -47,6 +60,17 @@ export function TaxShippingSection({
       onFeedback('error', 'Tax rule name is required.');
       return;
     }
+    const hsnErr = validateHsnCode(hsnCode);
+    if (hsnErr) {
+      onFeedback('error', hsnErr);
+      return;
+    }
+    const gstinErr = validateGstin(gstin);
+    if (gstinErr) {
+      onFeedback('error', gstinErr);
+      return;
+    }
+
     const gstBps = percentToBps(gstPercent);
     const cgstBps = percentToBps(cgstPercent);
     const sgstBps = percentToBps(sgstPercent);
@@ -62,14 +86,19 @@ export function TaxShippingSection({
       await adminService.saveTaxConfig(actor, {
         name: taxName.trim(),
         hsn_sac_code: hsnCode.trim(),
+        tax_category: taxCategory.trim() || 'general',
+        pricing_mode: pricingMode,
+        tax_rounding_mode: roundingMode,
+        applies_to_shipping: appliesToShipping,
         gst_rate_bps: gstBps,
         cgst_rate_bps: cgstBps,
         sgst_rate_bps: sgstBps,
         igst_rate_bps: igstBps,
         is_gst_registered: isGstRegistered,
-        gstin: gstin.trim(),
+        gstin: gstin.trim().toUpperCase(),
         is_active: false,
-        notes: 'Configured in Admin Panel; verify with qualified tax adviser before activating.',
+        notes:
+          'Configured in Admin Panel; verify HSN & rate with qualified tax adviser before activating.',
       });
       setTaxName('');
       setHsnCode('');
@@ -88,6 +117,24 @@ export function TaxShippingSection({
       onFeedback('error', 'Shipping method name is required.');
       return;
     }
+
+    let parsedPincodes = [];
+    if (pincodeRulesJson.trim()) {
+      try {
+        const parsed = JSON.parse(pincodeRulesJson.trim());
+        if (!Array.isArray(parsed)) {
+          throw new Error('Pincode rules must be a JSON array.');
+        }
+        parsedPincodes = parsed;
+      } catch (jsonErr) {
+        onFeedback(
+          'error',
+          jsonErr instanceof Error ? jsonErr.message : 'Invalid pincode rules JSON.',
+        );
+        return;
+      }
+    }
+
     setBusy(true);
     try {
       await adminService.saveShippingSetting(actor, {
@@ -98,11 +145,17 @@ export function TaxShippingSection({
         flat_fee_minor: toMinorUnits(flatFeeInr || 0),
         free_shipping_threshold_minor: freeOverInr ? toMinorUnits(freeOverInr) : null,
         estimated_dispatch_days: dispatchDays ? Number(dispatchDays) : null,
+        delivery_eta_label: deliveryEtaLabel.trim(),
+        made_to_order_extra_days: Math.max(0, Number(mtoExtraDays || 0)),
+        cod_fee_minor: toMinorUnits(codFeeInr || 0),
+        pincode_rules: parsedPincodes,
         is_active: false,
       });
       setShipName('');
       setCourier('');
-      onFeedback('success', 'Shipping setting saved (inactive until Phase 5 courier approval).');
+      setDeliveryEtaLabel('');
+      setPincodeRulesJson('');
+      onFeedback('success', 'Shipping setting saved. Activate when business policy is ready.');
       await onRefresh();
     } catch (error) {
       onFeedback(
@@ -147,8 +200,8 @@ export function TaxShippingSection({
       <PanelCard title="GST, CGST, SGST & IGST Configuration" eyebrow="Taxation">
         <div className="mb-4 rounded-md border border-champagne-500 bg-surface-soft p-3 text-xs text-text-secondary">
           <strong>Statutory Guard:</strong> No default GST rates are pre-seeded. Confirm GST
-          registration status, HSN codes, and tax splits with an accounting adviser before
-          activating any rule.
+          registration status, HSN codes, inclusive/exclusive pricing mode, and shipping tax rules
+          with a tax adviser before activating any rule.
         </div>
         <div className="grid gap-4">
           {taxConfigs.length === 0 ? (
@@ -164,9 +217,11 @@ export function TaxShippingSection({
                   className="flex flex-wrap items-center justify-between gap-2 rounded border border-border-subtle bg-surface-page px-3 py-2"
                 >
                   <span>
-                    <strong>{t.name}</strong> (HSN: {t.hsn_sac_code || 'N/A'}) — GST{' '}
+                    <strong>{t.name}</strong> (HSN: {t.hsn_sac_code || 'N/A'} ·{' '}
+                    {t.pricing_mode || 'exclusive'} · {t.tax_rounding_mode || 'half_up'}) — GST{' '}
                     {bpsToPercent(t.gst_rate_bps)}% (CGST {bpsToPercent(t.cgst_rate_bps)}% + SGST{' '}
                     {bpsToPercent(t.sgst_rate_bps)}% | IGST {bpsToPercent(t.igst_rate_bps)}%)
+                    {t.applies_to_shipping ? ' · Taxes shipping' : ''}
                   </span>
                   <div className="flex items-center gap-2">
                     <StatusBadge
@@ -203,15 +258,43 @@ export function TaxShippingSection({
               <input
                 value={hsnCode}
                 onChange={(e) => setHsnCode(e.target.value)}
-                placeholder="HSN / SAC Code"
+                placeholder="HSN / SAC (4-8 digits)"
+                className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-xs"
+              />
+              <input
+                value={taxCategory}
+                onChange={(e) => setTaxCategory(e.target.value)}
+                placeholder="Tax Category"
                 className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-xs"
               />
               <input
                 value={gstin}
                 onChange={(e) => setGstin(e.target.value)}
-                placeholder="Seller GSTIN (optional)"
+                placeholder="Rule GSTIN (optional)"
                 className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-xs"
               />
+              <label className="grid gap-1 text-xs">
+                Pricing Mode
+                <select
+                  value={pricingMode}
+                  onChange={(e) => setPricingMode(e.target.value)}
+                  className="rounded border border-sand-300 bg-surface-page px-2 py-1.5"
+                >
+                  <option value="exclusive">GST Exclusive (Add at Checkout)</option>
+                  <option value="inclusive">GST Inclusive (Included in Price)</option>
+                </select>
+              </label>
+              <label className="grid gap-1 text-xs">
+                Rounding Mode
+                <select
+                  value={roundingMode}
+                  onChange={(e) => setRoundingMode(e.target.value)}
+                  className="rounded border border-sand-300 bg-surface-page px-2 py-1.5"
+                >
+                  <option value="half_up">Half-Up (Nearest Paise)</option>
+                  <option value="floor">Floor (Round Down)</option>
+                </select>
+              </label>
               <label className="flex items-center gap-2 text-xs">
                 <input
                   type="checkbox"
@@ -219,6 +302,14 @@ export function TaxShippingSection({
                   onChange={(e) => setIsGstRegistered(e.target.checked)}
                 />
                 GST Registered
+              </label>
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={appliesToShipping}
+                  onChange={(e) => setAppliesToShipping(e.target.checked)}
+                />
+                Apply GST to Shipping
               </label>
               <label className="grid gap-1 text-xs">
                 Total GST (%)
@@ -291,17 +382,40 @@ export function TaxShippingSection({
                   <span>
                     <strong>{s.method_name}</strong> ({s.courier_partner || 'Courier pending'}) ·
                     Fee {formatINR(s.flat_fee_minor)}
+                    {s.free_shipping_threshold_minor !== null
+                      ? ` · Free over ${formatINR(s.free_shipping_threshold_minor)}`
+                      : ''}
+                    {s.cod_fee_minor > 0 ? ` · COD Fee ${formatINR(s.cod_fee_minor)}` : ''}
+                    {s.delivery_eta_label ? ` · ${s.delivery_eta_label}` : ''}
                     {s.is_insured ? ' · Insured' : ''}
                     {s.requires_signature ? ' · Signature Required' : ''}
                   </span>
-                  <StatusBadge label={s.is_active ? 'Active' : 'Inactive / Pending'} />
+                  <div className="flex items-center gap-2">
+                    <StatusBadge
+                      label={s.is_active ? 'Active' : 'Inactive / Pending'}
+                      tone={s.is_active ? 'success' : 'accent'}
+                    />
+                    {canWriteShipping && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void adminService
+                            .saveShippingSetting(actor, { ...s, is_active: !s.is_active })
+                            .then(onRefresh)
+                        }
+                        className="cursor-pointer underline"
+                      >
+                        {s.is_active ? 'Deactivate' : 'Activate'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
           )}
 
           {canWriteShipping && (
-            <form onSubmit={handleSaveShipping} className="grid gap-3 sm:grid-cols-5 sm:items-end">
+            <form onSubmit={handleSaveShipping} className="grid gap-3 sm:grid-cols-4 sm:items-end">
               <input
                 value={shipName}
                 onChange={(e) => setShipName(e.target.value)}
@@ -318,24 +432,51 @@ export function TaxShippingSection({
                 type="number"
                 value={flatFeeInr}
                 onChange={(e) => setFlatFeeInr(e.target.value)}
-                placeholder="Fee (INR)"
+                placeholder="Flat Fee (INR)"
                 className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-xs"
               />
               <input
                 type="number"
                 value={freeOverInr}
                 onChange={(e) => setFreeOverInr(e.target.value)}
-                placeholder="Free above (INR)"
+                placeholder="Free Above (INR, optional)"
                 className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-xs"
               />
               <input
                 type="number"
                 value={dispatchDays}
                 onChange={(e) => setDispatchDays(e.target.value)}
-                placeholder="Est. Days"
+                placeholder="Est. Dispatch Days"
                 className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-xs"
               />
-              <div className="sm:col-span-5">
+              <input
+                type="number"
+                value={mtoExtraDays}
+                onChange={(e) => setMtoExtraDays(e.target.value)}
+                placeholder="MTO Extra Days"
+                className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-xs"
+              />
+              <input
+                type="number"
+                value={codFeeInr}
+                onChange={(e) => setCodFeeInr(e.target.value)}
+                placeholder="COD Fee (INR)"
+                className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-xs"
+              />
+              <input
+                value={deliveryEtaLabel}
+                onChange={(e) => setDeliveryEtaLabel(e.target.value)}
+                placeholder="ETA Label (e.g. 3-5 business days)"
+                className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-xs"
+              />
+              <textarea
+                rows={2}
+                value={pincodeRulesJson}
+                onChange={(e) => setPincodeRulesJson(e.target.value)}
+                placeholder='Optional Pincode Rules JSON, e.g. [{"prefix":"400","fee_minor":0,"serviceable":true}]'
+                className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-xs sm:col-span-4"
+              />
+              <div className="sm:col-span-4">
                 <button
                   type="submit"
                   disabled={busy}

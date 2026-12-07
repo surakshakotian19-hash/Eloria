@@ -1,14 +1,37 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { EmptyState, PanelCard, StatusBadge } from '../../components/AdminUI';
+import { toMinorUnits } from '../../lib/money';
 import { hasPermission, STAFF_ROLES } from '../../lib/rbac';
-import { validateSlug } from '../../lib/validators';
+import { validateGstin, validateSlug } from '../../lib/validators';
 import { adminService } from '../../services/adminService';
+
+const DEFAULT_SETTINGS = {
+  brand_name: 'ELORIA',
+  tagline: '',
+  support_email: '',
+  support_phone: '',
+  currency_code: 'INR',
+  primary_logo_url: '',
+  announcement_text: '',
+  maintenance_mode: false,
+  legal_name: '',
+  registered_address: '',
+  registered_state: '',
+  gstin: '',
+  invoice_prefix: 'ELR',
+  invoice_generation_trigger: 'on_payment_capture',
+  cod_enabled: false,
+  cod_max_order_minor: null,
+  razorpay_mode: 'unconfigured',
+  gst_configured: false,
+};
 
 export function ContentSettingsStaffSection({
   actor,
   section,
   banners,
   websiteSettings,
+  serverStatus,
   staff,
   notifications,
   activityLogs,
@@ -27,19 +50,25 @@ export function ContentSettingsStaffSection({
   const [bTitle, setBTitle] = useState('');
   const [bBody, setBBody] = useState('');
 
-  // Website settings state
-  const [ws, setWs] = useState(
-    websiteSettings ?? {
-      brand_name: 'ELORIA',
-      tagline: '',
-      support_email: '',
-      support_phone: '',
-      currency_code: 'INR',
-      primary_logo_url: '',
-      announcement_text: '',
-      maintenance_mode: false,
-    },
+  // Website & Business settings state
+  const [ws, setWs] = useState({ ...DEFAULT_SETTINGS, ...(websiteSettings ?? {}) });
+  const [codMaxInr, setCodMaxInr] = useState(
+    websiteSettings?.cod_max_order_minor
+      ? String(Number(websiteSettings.cod_max_order_minor) / 100)
+      : '',
   );
+
+  useEffect(() => {
+    if (websiteSettings) {
+      setWs({ ...DEFAULT_SETTINGS, ...websiteSettings });
+      setCodMaxInr(
+        websiteSettings.cod_max_order_minor !== null &&
+          websiteSettings.cod_max_order_minor !== undefined
+          ? String(Number(websiteSettings.cod_max_order_minor) / 100)
+          : '',
+      );
+    }
+  }, [websiteSettings]);
 
   const handleSaveBanner = async (e) => {
     e.preventDefault();
@@ -73,10 +102,18 @@ export function ContentSettingsStaffSection({
 
   const handleSaveSettings = async (e) => {
     e.preventDefault();
+    const gstinErr = validateGstin(ws.gstin);
+    if (gstinErr) {
+      onFeedback('error', gstinErr);
+      return;
+    }
     setBusy(true);
     try {
-      await adminService.updateWebsiteSettings(actor, ws);
-      onFeedback('success', 'Website settings updated.');
+      await adminService.updateWebsiteSettings(actor, {
+        ...ws,
+        cod_max_order_minor: codMaxInr.trim() ? toMinorUnits(codMaxInr) : null,
+      });
+      onFeedback('success', 'Business, invoice, and website settings updated.');
       await onRefresh();
     } catch (err) {
       onFeedback('error', err instanceof Error ? err.message : 'Failed to save website settings');
@@ -186,10 +223,36 @@ export function ContentSettingsStaffSection({
           </div>
         </PanelCard>
 
-        <PanelCard title="Website Settings" eyebrow="Store Configuration">
-          <form onSubmit={handleSaveSettings} className="grid gap-3 sm:grid-cols-2 text-xs">
+        <PanelCard title="Business, Legal, GST & Gateway Settings" eyebrow="Protected Store Config">
+          <div className="mb-4 rounded-md border border-champagne-500 bg-surface-soft p-3 text-xs text-text-secondary">
+            <strong>Security Notice:</strong> Razorpay Key Secret, Webhook Secret, Service-Role key,
+            and Email API secrets live exclusively in Vercel server Environment Variables—never in
+            database settings.
+            {serverStatus && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                <StatusBadge
+                  label={`Razorpay Key ID: ${serverStatus.razorpayKeyConfigured ? serverStatus.razorpayKeyIdPrefix : 'Unconfigured'}`}
+                  tone={serverStatus.razorpayKeyConfigured ? 'success' : 'accent'}
+                />
+                <StatusBadge
+                  label={`Key Secret: ${serverStatus.razorpaySecretConfigured ? 'Configured' : 'Missing'}`}
+                  tone={serverStatus.razorpaySecretConfigured ? 'success' : 'accent'}
+                />
+                <StatusBadge
+                  label={`Webhook Secret: ${serverStatus.razorpayWebhookConfigured ? 'Configured' : 'Missing'}`}
+                  tone={serverStatus.razorpayWebhookConfigured ? 'success' : 'accent'}
+                />
+                <StatusBadge
+                  label={`Email (${serverStatus.emailProvider}): ${serverStatus.emailProviderConfigured ? 'Ready' : 'Pending'}`}
+                  tone={serverStatus.emailProviderConfigured ? 'success' : 'accent'}
+                />
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={handleSaveSettings} className="grid gap-3 text-xs sm:grid-cols-2">
             <label className="grid gap-1 font-medium">
-              Brand Name
+              Brand Display Name
               <input
                 value={ws.brand_name}
                 onChange={(e) => setWs({ ...ws, brand_name: e.target.value })}
@@ -197,10 +260,38 @@ export function ContentSettingsStaffSection({
               />
             </label>
             <label className="grid gap-1 font-medium">
-              Tagline
+              Registered Legal Entity Name
               <input
-                value={ws.tagline}
-                onChange={(e) => setWs({ ...ws, tagline: e.target.value })}
+                value={ws.legal_name}
+                onChange={(e) => setWs({ ...ws, legal_name: e.target.value })}
+                placeholder="Verified legal entity name"
+                className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="grid gap-1 font-medium sm:col-span-2">
+              Registered Business Address
+              <input
+                value={ws.registered_address}
+                onChange={(e) => setWs({ ...ws, registered_address: e.target.value })}
+                placeholder="Full registered address for tax invoices"
+                className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="grid gap-1 font-medium">
+              Registered State / UT (Place of Supply)
+              <input
+                value={ws.registered_state}
+                onChange={(e) => setWs({ ...ws, registered_state: e.target.value })}
+                placeholder="e.g. Maharashtra"
+                className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="grid gap-1 font-medium">
+              Seller GSTIN (if registered)
+              <input
+                value={ws.gstin}
+                onChange={(e) => setWs({ ...ws, gstin: e.target.value })}
+                placeholder="15-character GSTIN"
                 className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-sm"
               />
             </label>
@@ -220,6 +311,47 @@ export function ContentSettingsStaffSection({
                 className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-sm"
               />
             </label>
+            <label className="grid gap-1 font-medium">
+              Invoice Number Prefix
+              <input
+                value={ws.invoice_prefix}
+                onChange={(e) => setWs({ ...ws, invoice_prefix: e.target.value })}
+                className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="grid gap-1 font-medium">
+              Invoice Generation Trigger
+              <select
+                value={ws.invoice_generation_trigger}
+                onChange={(e) => setWs({ ...ws, invoice_generation_trigger: e.target.value })}
+                className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-sm"
+              >
+                <option value="on_payment_capture">Auto-issue on Payment Capture</option>
+                <option value="manual_or_dispatch">Manual / On Dispatch</option>
+              </select>
+            </label>
+            <label className="grid gap-1 font-medium">
+              Razorpay Mode
+              <select
+                value={ws.razorpay_mode}
+                onChange={(e) => setWs({ ...ws, razorpay_mode: e.target.value })}
+                className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-sm"
+              >
+                <option value="unconfigured">Unconfigured (Setup Required)</option>
+                <option value="test">Test Mode</option>
+                <option value="live">Live Production Mode</option>
+              </select>
+            </label>
+            <label className="grid gap-1 font-medium">
+              COD Maximum Order (INR, optional)
+              <input
+                type="number"
+                value={codMaxInr}
+                onChange={(e) => setCodMaxInr(e.target.value)}
+                placeholder="No limit"
+                className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-sm"
+              />
+            </label>
             <label className="grid gap-1 font-medium sm:col-span-2">
               Announcement Text
               <input
@@ -228,14 +360,30 @@ export function ContentSettingsStaffSection({
                 className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-sm"
               />
             </label>
+            <label className="flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={Boolean(ws.cod_enabled)}
+                onChange={(e) => setWs({ ...ws, cod_enabled: e.target.checked })}
+              />
+              Enable Cash on Delivery (COD)
+            </label>
+            <label className="flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={Boolean(ws.gst_configured)}
+                onChange={(e) => setWs({ ...ws, gst_configured: e.target.checked })}
+              />
+              Mark Business & GST Details Legal-Approved
+            </label>
             {canWriteSettings && (
-              <div>
+              <div className="sm:col-span-2">
                 <button
                   type="submit"
                   disabled={busy}
                   className="min-h-[40px] cursor-pointer rounded-full bg-olive-700 px-5 text-xs font-semibold text-ivory-50"
                 >
-                  Save Website Settings
+                  Save Business & Website Settings
                 </button>
               </div>
             )}

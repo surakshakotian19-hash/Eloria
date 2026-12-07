@@ -2,8 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
 import { useStorefront } from '../../../context/StorefrontContext';
 import { formatINR } from '../../../lib/money';
+import { PAYMENT_STATUS_LABELS } from '../../../lib/rbac';
 import { validateAddressInput } from '../../../lib/validators';
 import { customerAccountService, customerAuthService } from '../../../services/storefrontService';
+import { InvoicePrintModal } from '../components/InvoicePrintModal';
+import { loadRazorpayCheckoutScript } from './CheckoutPage';
 
 export function AccountPage({ section = 'overview' }) {
   const { orderId } = useParams();
@@ -16,6 +19,9 @@ export function AccountPage({ section = 'overview' }) {
   const [addresses, setAddresses] = useState([]);
   const [orders, setOrders] = useState([]);
   const [orderDetail, setOrderDetail] = useState(null);
+  const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [retryingPayment, setRetryingPayment] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const [addrForm, setAddrForm] = useState({
@@ -468,32 +474,263 @@ export function AccountPage({ section = 'overview' }) {
             {!orderDetail ? (
               <p className="text-xs text-text-secondary">Order not found.</p>
             ) : (
-              <div className="grid gap-4 rounded-lg border border-border-subtle bg-surface-card p-6 text-xs">
+              <div className="grid gap-5 rounded-lg border border-border-subtle bg-surface-card p-6 text-xs">
                 <div className="flex flex-wrap justify-between gap-2 border-b border-border-subtle pb-4">
                   <div>
                     <h2 className="text-2xl">Order {orderDetail.order_number}</h2>
                     <p className="text-text-secondary">
                       Status: <strong>{orderDetail.status}</strong> · Payment:{' '}
-                      <strong>{orderDetail.payment_status}</strong>
+                      <strong>
+                        {PAYMENT_STATUS_LABELS[orderDetail.payment_status] ||
+                          orderDetail.payment_status}
+                      </strong>
+                      {orderDetail.payment_method
+                        ? ` (${orderDetail.payment_method.toUpperCase()})`
+                        : ''}
                     </p>
                   </div>
                   <strong className="text-lg">{formatINR(orderDetail.total_minor)}</strong>
                 </div>
 
+                {orderDetail.payment_method === 'razorpay' &&
+                  ['created', 'pending', 'failed', 'cancelled'].includes(
+                    orderDetail.payment_status,
+                  ) && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-champagne-500 bg-surface-soft p-4">
+                      <span>
+                        Payment for this order is incomplete ({orderDetail.payment_status}). You can
+                        retry Razorpay Checkout without creating a duplicate order.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={retryingPayment}
+                        onClick={async () => {
+                          setRetryingPayment(true);
+                          try {
+                            const payload = await customerAccountService.createPaymentOrder({
+                              orderId: orderDetail.id,
+                              paymentMethod: 'razorpay',
+                              forceNewAttempt: true,
+                            });
+                            if (payload.alreadySettled) {
+                              await loadAccountData();
+                              return;
+                            }
+                            const loaded = await loadRazorpayCheckoutScript();
+                            if (!loaded || !window.Razorpay) {
+                              notify('error', 'Unable to load Razorpay Checkout script.');
+                              return;
+                            }
+                            const rzp = new window.Razorpay({
+                              key: payload.razorpayKeyId,
+                              amount: payload.amountMinor,
+                              currency: payload.currency || 'INR',
+                              name: 'ELORIA',
+                              description: `Order ${payload.orderNumber}`,
+                              order_id: payload.razorpayOrderId,
+                              prefill: payload.prefill,
+                              theme: { color: '#514D38' },
+                              handler: async (resp) => {
+                                await customerAccountService.verifyRazorpayPayment({
+                                  orderId: payload.orderId,
+                                  razorpay_order_id: resp.razorpay_order_id,
+                                  razorpay_payment_id: resp.razorpay_payment_id,
+                                  razorpay_signature: resp.razorpay_signature,
+                                });
+                                notify('success', 'Payment verified and order confirmed.');
+                                await loadAccountData();
+                              },
+                            });
+                            rzp.on('payment.failed', async (failResp) => {
+                              await customerAccountService
+                                .recordPaymentFailure({
+                                  orderId: payload.orderId,
+                                  paymentAttemptId: payload.paymentAttemptId,
+                                  cancelled: false,
+                                  code: failResp?.error?.code || '',
+                                  reason: failResp?.error?.description || 'Retry payment failed',
+                                })
+                                .catch(() => undefined);
+                              notify('error', 'Retry payment failed.');
+                              await loadAccountData();
+                            });
+                            rzp.open();
+                          } catch (err) {
+                            notify(
+                              'error',
+                              err instanceof Error ? err.message : 'Unable to start payment retry.',
+                            );
+                          } finally {
+                            setRetryingPayment(false);
+                          }
+                        }}
+                        className="cursor-pointer rounded-full bg-olive-700 px-4 py-1.5 font-semibold text-ivory-50"
+                      >
+                        {retryingPayment ? 'Opening Razorpay...' : 'Retry Payment'}
+                      </button>
+                    </div>
+                  )}
+
                 <div>
-                  <h3 className="text-lg">Items</h3>
+                  <h3 className="text-lg">Items & Tax Snapshot</h3>
                   <div className="mt-2 grid gap-2">
                     {orderDetail.order_items?.map((item) => (
-                      <div key={item.id} className="flex justify-between">
+                      <div key={item.id} className="flex flex-wrap justify-between gap-2">
                         <span>
                           {item.quantity} × {item.product_title_snapshot} (
                           {item.variant_summary_snapshot})
+                          {item.hsn_code_snapshot ? ` · HSN ${item.hsn_code_snapshot}` : ''}
                         </span>
                         <strong>{formatINR(item.line_total_minor)}</strong>
                       </div>
                     ))}
                   </div>
+                  <div className="mt-3 grid gap-1 border-t border-border-subtle pt-3 text-text-secondary">
+                    <div className="flex justify-between">
+                      <span>Subtotal</span>
+                      <span>{formatINR(orderDetail.subtotal_minor)}</span>
+                    </div>
+                    {orderDetail.discount_minor > 0 && (
+                      <div className="flex justify-between text-success">
+                        <span>Discount ({orderDetail.coupon_code_snapshot})</span>
+                        <span>-{formatINR(orderDetail.discount_minor)}</span>
+                      </div>
+                    )}
+                    {orderDetail.tax_config_snapshot?.cgst_total_minor > 0 && (
+                      <div className="flex justify-between">
+                        <span>CGST</span>
+                        <span>{formatINR(orderDetail.tax_config_snapshot.cgst_total_minor)}</span>
+                      </div>
+                    )}
+                    {orderDetail.tax_config_snapshot?.sgst_total_minor > 0 && (
+                      <div className="flex justify-between">
+                        <span>SGST</span>
+                        <span>{formatINR(orderDetail.tax_config_snapshot.sgst_total_minor)}</span>
+                      </div>
+                    )}
+                    {orderDetail.tax_config_snapshot?.igst_total_minor > 0 && (
+                      <div className="flex justify-between">
+                        <span>IGST</span>
+                        <span>{formatINR(orderDetail.tax_config_snapshot.igst_total_minor)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between">
+                      <span>Shipping</span>
+                      <span>{formatINR(orderDetail.shipping_minor)}</span>
+                    </div>
+                  </div>
                 </div>
+
+                {(() => {
+                  const inv = Array.isArray(orderDetail.invoices)
+                    ? orderDetail.invoices[0]
+                    : orderDetail.invoices;
+                  if (!inv || inv.status !== 'issued') return null;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-border-subtle bg-surface-page p-4">
+                      <div>
+                        <p className="font-semibold">Tax Invoice: {inv.invoice_number}</p>
+                        <p className="text-text-secondary">
+                          Issued{' '}
+                          {new Date(inv.issued_at || inv.created_at).toLocaleDateString('en-IN')}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setInvoiceModalOpen(true)}
+                          className="cursor-pointer rounded-full border border-taupe-400 px-4 py-1.5 font-semibold"
+                        >
+                          View / Print Invoice
+                        </button>
+                        <button
+                          type="button"
+                          disabled={downloadingPdf}
+                          onClick={() => {
+                            setDownloadingPdf(true);
+                            void customerAccountService
+                              .downloadInvoicePdf(orderDetail.id, inv.invoice_number)
+                              .catch((err) => notify('error', err.message))
+                              .finally(() => setDownloadingPdf(false));
+                          }}
+                          className="cursor-pointer rounded-full bg-olive-700 px-4 py-1.5 font-semibold text-ivory-50"
+                        >
+                          {downloadingPdf ? 'Downloading...' : 'Download PDF'}
+                        </button>
+                      </div>
+                      {invoiceModalOpen && (
+                        <InvoicePrintModal
+                          invoice={inv}
+                          order={orderDetail}
+                          downloading={downloadingPdf}
+                          onDownloadPdf={() => {
+                            setDownloadingPdf(true);
+                            void customerAccountService
+                              .downloadInvoicePdf(orderDetail.id, inv.invoice_number)
+                              .catch((err) => notify('error', err.message))
+                              .finally(() => setDownloadingPdf(false));
+                          }}
+                          onClose={() => setInvoiceModalOpen(false)}
+                        />
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {orderDetail.payment_attempts?.length > 0 && (
+                  <div className="border-t border-border-subtle pt-3">
+                    <h3 className="text-lg">Payment History</h3>
+                    {orderDetail.payment_attempts.map((pa) => (
+                      <p key={pa.id} className="mt-1 text-text-secondary">
+                        Attempt #{pa.attempt_number} ({pa.provider.toUpperCase()}):{' '}
+                        <strong>{PAYMENT_STATUS_LABELS[pa.status] || pa.status}</strong> ·{' '}
+                        {formatINR(pa.amount_minor)}
+                        {pa.razorpay_payment_id ? ` · Ref ${pa.razorpay_payment_id}` : ''}
+                        {pa.failure_reason ? ` · ${pa.failure_reason}` : ''}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                {orderDetail.payment_refunds?.length > 0 && (
+                  <div className="border-t border-border-subtle pt-3">
+                    <h3 className="text-lg">Refund History</h3>
+                    {orderDetail.payment_refunds.map((ref) => (
+                      <p key={ref.id} className="mt-1 text-text-secondary">
+                        {formatINR(ref.amount_minor)} · <strong>{ref.status}</strong>
+                        {ref.razorpay_refund_id ? ` · Ref ${ref.razorpay_refund_id}` : ''}
+                        {ref.reason ? ` (${ref.reason})` : ''}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                {(() => {
+                  const ship = Array.isArray(orderDetail.shipments)
+                    ? orderDetail.shipments[0]
+                    : orderDetail.shipments;
+                  if (!ship) return null;
+                  return (
+                    <div className="border-t border-border-subtle pt-3">
+                      <h3 className="text-lg">Shipment Details</h3>
+                      <p className="mt-1 text-text-secondary">
+                        Status: <strong>{ship.status}</strong>
+                        {ship.courier_partner ? ` · Courier: ${ship.courier_partner}` : ''}
+                        {ship.tracking_number ? ` · Tracking #: ${ship.tracking_number}` : ''}
+                      </p>
+                      {ship.tracking_url && (
+                        <a
+                          href={ship.tracking_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mt-1 inline-block font-semibold text-olive-700 underline"
+                        >
+                          Track Package →
+                        </a>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {orderDetail.shipping_address_snapshot?.line1 && (
                   <div className="border-t border-border-subtle pt-3">

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AdminPanelApp } from './App';
 import { DashboardSection } from './features/admin/DashboardSection';
+import { PaymentsRefundsSection } from './features/admin/PaymentsRefundsSection';
 import { TaxShippingSection } from './features/admin/TaxShippingSection';
 import { AdminLogin } from './features/auth/AdminLogin';
 
@@ -120,5 +121,69 @@ describe('ELORIA Admin Panel UI (JavaScript + React + Tailwind)', () => {
     await user.click(screen.getByRole('button', { name: /save tax rule/i }));
 
     expect(onFeedback).toHaveBeenCalledWith('error', expect.stringMatching(/CGST \+ SGST/));
+  });
+
+  it('renders PaymentsRefundsSection with search, status filtering, and refund validation', async () => {
+    const user = userEvent.setup();
+    const onFeedback = vi.fn();
+
+    render(
+      <PaymentsRefundsSection
+        actor={{
+          id: '1',
+          role: 'super_admin',
+          isActive: true,
+          permissions: ['payments:read', 'payments:reconcile', 'refunds:write'],
+        }}
+        payments={[
+          {
+            id: 'pa-1',
+            attempt_number: 1,
+            provider: 'razorpay',
+            razorpay_order_id: 'order_rzp_111',
+            razorpay_payment_id: 'pay_rzp_222',
+            payment_method_detail: 'upi',
+            amount_minor: 5150000,
+            status: 'paid',
+            created_at: '2026-12-07T06:00:00Z',
+            confirmed_at: '2026-12-07T06:01:00Z',
+            order: {
+              id: 'ord-1',
+              order_number: 'ELR-261207-ABC123',
+              customer_name: 'Ananya Rao',
+              customer_email: 'ananya@example.com',
+              status: 'confirmed',
+              payment_status: 'paid',
+              amount_paid_minor: 5150000,
+              amount_refunded_minor: 0,
+              payment_refunds: [],
+            },
+          },
+        ]}
+        orders={[
+          {
+            id: 'ord-1',
+            order_number: 'ELR-261207-ABC123',
+            payment_status: 'paid',
+            amount_paid_minor: 5150000,
+            amount_refunded_minor: 0,
+            payment_refunds: [],
+          },
+        ]}
+        webhookEvents={[]}
+        onRefresh={vi.fn()}
+        onFeedback={onFeedback}
+      />,
+    );
+
+    expect(screen.getByText('ELR-261207-ABC123')).toBeInTheDocument();
+    expect(screen.getByText('₹51,500.00')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /details & refunds/i }));
+    await user.click(screen.getByRole('button', { name: /initiate refund/i }));
+    expect(onFeedback).toHaveBeenCalledWith('error', expect.stringMatching(/greater than zero/i));
+
+    await user.selectOptions(screen.getByLabelText(/filter payment status/i), 'failed');
+    expect(screen.getByText(/No payment transactions found/i)).toBeInTheDocument();
   });
 });

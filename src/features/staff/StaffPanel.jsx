@@ -7,6 +7,7 @@ import { CatalogueSection } from '../admin/CatalogueSection';
 import { DashboardSection } from '../admin/DashboardSection';
 import { InventoryPricingSection } from '../admin/InventoryPricingSection';
 import { OrdersCustomersSection } from '../admin/OrdersCustomersSection';
+import { PaymentsRefundsSection } from '../admin/PaymentsRefundsSection';
 import { ReviewsModerationCard } from '../admin/ReviewsModerationCard';
 import { AdminLogin } from '../auth/AdminLogin';
 
@@ -24,6 +25,7 @@ export function StaffPanelApp({ initialActor = null }) {
   const [suppliers, setSuppliers] = useState([]);
   const [movements, setMovements] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [payments, setPayments] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [supportNotes, setSupportNotes] = useState([]);
   const [reviews, setReviews] = useState([]);
@@ -71,6 +73,9 @@ export function StaffPanelApp({ initialActor = null }) {
       }
       if (hasPermission(actor, 'orders:read')) {
         tasks.push(adminService.listOrders().then(setOrders));
+      }
+      if (hasPermission(actor, 'payments:read')) {
+        tasks.push(adminService.listPayments().then(setPayments));
       }
       if (hasPermission(actor, 'customers:read')) {
         tasks.push(adminService.listCustomers().then(setCustomers));
@@ -123,6 +128,11 @@ export function StaffPanelApp({ initialActor = null }) {
       id: 'orders',
       label: 'Orders & Support Desk',
       visible: hasPermission(actor, 'orders:read') || hasPermission(actor, 'customers:read'),
+    },
+    {
+      id: 'payments',
+      label: 'Payments Desk',
+      visible: hasPermission(actor, 'payments:read'),
     },
     {
       id: 'reviews',
@@ -226,6 +236,16 @@ export function StaffPanelApp({ initialActor = null }) {
                   orders={orders}
                   customers={customers}
                   supportNotes={supportNotes}
+                  onRefresh={loadStaffWorkspace}
+                  onFeedback={(type, text) => setFeedback({ type, text })}
+                />
+              )}
+              {activeNav === 'payments' && (
+                <PaymentsRefundsSection
+                  actor={actor}
+                  payments={payments}
+                  orders={orders}
+                  webhookEvents={[]}
                   onRefresh={loadStaffWorkspace}
                   onFeedback={(type, text) => setFeedback({ type, text })}
                 />

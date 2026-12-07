@@ -17,6 +17,21 @@ export const ORDER_STATUS_TRANSITIONS = {
   refund_pending: [],
 };
 
+export const PAYMENT_STATUS_LABELS = {
+  created: 'Payment Initiated',
+  pending: 'Payment Pending',
+  unpaid: 'Unpaid',
+  authorized: 'Authorized',
+  paid: 'Paid',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  cod_pending: 'Cash on Delivery (Pending)',
+  refund_pending: 'Refund Pending',
+  partially_refunded: 'Partially Refunded',
+  refunded: 'Refunded',
+  phase5_gated: 'Setup Required',
+};
+
 export const ROLE_PERMISSIONS_FALLBACK = {
   customer: [],
   super_admin: [
@@ -32,10 +47,14 @@ export const ROLE_PERMISSIONS_FALLBACK = {
     'tax:write',
     'shipping:read',
     'shipping:write',
+    'shipping:manage_shipments',
     'coupons:read',
     'coupons:write',
     'orders:read',
     'orders:write',
+    'payments:read',
+    'payments:reconcile',
+    'refunds:write',
     'invoices:read',
     'customers:read',
     'customers:write',
@@ -63,6 +82,8 @@ export const ROLE_PERMISSIONS_FALLBACK = {
     'dashboard:read',
     'orders:read',
     'orders:write',
+    'payments:read',
+    'shipping:manage_shipments',
     'customers:read',
     'invoices:read',
   ],
@@ -77,6 +98,7 @@ export const ROLE_PERMISSIONS_FALLBACK = {
   customer_support: [
     'dashboard:read',
     'orders:read',
+    'payments:read',
     'customers:read',
     'customers:write',
     'reviews:read',

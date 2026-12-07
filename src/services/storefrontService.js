@@ -1,3 +1,4 @@
+import { buildAppUrl } from '../lib/appUrl';
 import { getSupabaseClient, requireSupabase } from '../lib/supabase';
 
 function unwrap({ data, error }) {
@@ -5,6 +6,58 @@ function unwrap({ data, error }) {
     throw new Error(error.message || 'Storefront request failed');
   }
   return data;
+}
+
+async function fetchAuthedJson(path, { method = 'GET', body } = {}) {
+  const supabase = requireSupabase();
+  const { data: sessionData } = await supabase.auth.getSession();
+  const token = sessionData?.session?.access_token;
+  if (!token) {
+    throw new Error('Please sign in to continue.');
+  }
+
+  const res = await fetch(path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json.error || `Request failed (${res.status})`);
+  }
+  return json;
+}
+
+export async function downloadAuthorizedPdf(url, filename) {
+  const supabase = requireSupabase();
+  const { data: sessionData } = await supabase.auth.getSession();
+  const token = sessionData?.session?.access_token;
+  if (!token) {
+    throw new Error('Please sign in to download this invoice.');
+  }
+
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson.error || `Unable to download invoice (${res.status})`);
+  }
+
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
 }
 
 export function getPrimaryProductImage(product, variantId = null) {
@@ -361,12 +414,20 @@ export const storefrontService = {
   async revalidateVariants(variantIds) {
     const supabase = getSupabaseClient();
     if (!supabase || !variantIds?.length) return [];
-    const { data, error } = await supabase
+    const res = await supabase
+      .from('product_variants')
+      .select(
+        '*, inventory_items(*), product:products(*, product_images(*), tax_config:tax_configs(*))',
+      )
+      .in('id', variantIds);
+    if (!res.error) return res.data ?? [];
+
+    const fallback = await supabase
       .from('product_variants')
       .select('*, inventory_items(*), product:products(*, product_images(*))')
       .in('id', variantIds);
-    if (error) throw new Error(error.message);
-    return data ?? [];
+    if (fallback.error) throw new Error(fallback.error.message);
+    return fallback.data ?? [];
   },
 };
 
@@ -377,6 +438,7 @@ export const customerAuthService = {
       email: email.trim(),
       password,
       options: {
+        emailRedirectTo: buildAppUrl('/login'),
         data: { full_name: fullName.trim() },
       },
     });
@@ -408,7 +470,7 @@ export const customerAuthService = {
   async requestPasswordReset(email) {
     const supabase = requireSupabase();
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/account/profile`,
+      redirectTo: buildAppUrl('/reset-password'),
     });
     if (error) throw new Error(error.message);
   },
@@ -535,16 +597,26 @@ export const customerAccountService = {
     if (!cart) {
       cart = unwrap(await supabase.from('carts').insert({ user_id: userId }).select().single());
     }
-    const items =
-      unwrap(
-        await supabase
-          .from('cart_items')
-          .select(
-            '*, variant:product_variants(*, inventory_items(*), product:products(*, product_images(*)))',
-          )
-          .eq('cart_id', cart.id),
-      ) ?? [];
-    return { cartId: cart.id, items };
+    const primary = await supabase
+      .from('cart_items')
+      .select(
+        '*, variant:product_variants(*, inventory_items(*), product:products(*, product_images(*), tax_config:tax_configs(*)))',
+      )
+      .eq('cart_id', cart.id);
+
+    if (!primary.error) {
+      return { cartId: cart.id, items: primary.data ?? [] };
+    }
+
+    const fallback = unwrap(
+      await supabase
+        .from('cart_items')
+        .select(
+          '*, variant:product_variants(*, inventory_items(*), product:products(*, product_images(*)))',
+        )
+        .eq('cart_id', cart.id),
+    );
+    return { cartId: cart.id, items: fallback ?? [] };
   },
 
   async syncCartItem(userId, variantId, quantity) {
@@ -580,16 +652,30 @@ export const customerAccountService = {
     );
   },
 
-  async placeOrder({ addressId, items, couponCode, idempotencyKey }) {
-    const supabase = requireSupabase();
-    return unwrap(
-      await supabase.rpc('place_customer_order', {
-        p_address_id: addressId,
-        p_items: items.map((i) => ({ variant_id: i.variantId, quantity: i.quantity })),
-        p_coupon_code: couponCode || null,
-        p_idempotency_key: idempotencyKey,
-      }),
-    );
+  async createPaymentOrder(payload) {
+    return fetchAuthedJson('/api/payments/create-order', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async verifyRazorpayPayment(payload) {
+    return fetchAuthedJson('/api/payments/verify', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async recordPaymentFailure(payload) {
+    return fetchAuthedJson('/api/payments/failure', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async downloadInvoicePdf(orderId, invoiceNumber) {
+    const clean = String(invoiceNumber || orderId).replace(/[^A-Za-z0-9_-]/g, '-');
+    return downloadAuthorizedPdf(`/api/invoices/${encodeURIComponent(orderId)}`, `${clean}.pdf`);
   },
 
   async listOrders(userId) {
@@ -607,6 +693,17 @@ export const customerAccountService = {
 
   async getOrderDetail(userId, orderId) {
     const supabase = requireSupabase();
+    const res = await supabase
+      .from('orders')
+      .select(
+        '*, order_items(*), order_status_history(*), invoices(*), payment_attempts(*), payment_refunds(*), shipments(*)',
+      )
+      .eq('id', orderId)
+      .eq('customer_id', userId)
+      .maybeSingle();
+
+    if (!res.error) return res.data;
+
     return unwrap(
       await supabase
         .from('orders')

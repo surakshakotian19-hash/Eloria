@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useStorefront } from '../../../context/StorefrontContext';
+import { calculateOrderTotals } from '../../../lib/gst';
 import { formatINR } from '../../../lib/money';
 import {
   customerAccountService,
@@ -10,7 +11,7 @@ import {
 import { JewelleryPreview } from '../components/JewelleryPreview';
 
 export function CartPage() {
-  const { cartItems, updateCartQuantity, notify } = useStorefront();
+  const { cartItems, chrome, updateCartQuantity, notify } = useStorefront();
   const [couponInput, setCouponInput] = useState('');
   const [couponResult, setCouponResult] = useState(null);
   const [taxShip, setTaxShip] = useState({ taxConfig: null, shippingMethod: null });
@@ -50,17 +51,14 @@ export function CartPage() {
     0,
   );
   const discountMinor = couponResult?.valid ? Number(couponResult.discount_minor || 0) : 0;
-  const taxableMinor = Math.max(0, subtotalMinor - discountMinor);
-  const taxMinor = taxShip.taxConfig
-    ? Math.floor((taxableMinor * taxShip.taxConfig.gst_rate_bps) / 10000)
-    : 0;
-  const shippingMinor = taxShip.shippingMethod
-    ? taxShip.shippingMethod.free_shipping_threshold_minor !== null &&
-      taxableMinor >= taxShip.shippingMethod.free_shipping_threshold_minor
-      ? 0
-      : taxShip.shippingMethod.flat_fee_minor
-    : 0;
-  const estimatedTotalMinor = taxableMinor + taxMinor + shippingMinor;
+
+  const totals = calculateOrderTotals({
+    items: cartItems,
+    defaultTaxConfig: taxShip.taxConfig,
+    shippingMethod: taxShip.shippingMethod,
+    orderDiscountMinor: discountMinor,
+    sellerState: chrome.settings?.registered_state || '',
+  });
 
   const handleApplyCoupon = async (e) => {
     e.preventDefault();
@@ -187,31 +185,38 @@ export function CartPage() {
             <div className="grid gap-2 border-t border-border-subtle pt-4">
               <div className="flex justify-between">
                 <span>Subtotal</span>
-                <span>{formatINR(subtotalMinor)}</span>
+                <span>{formatINR(totals.subtotalMinor)}</span>
               </div>
-              {discountMinor > 0 && (
+              {totals.discountMinor > 0 && (
                 <div className="flex justify-between text-success">
                   <span>Discount ({couponResult.code})</span>
-                  <span>-{formatINR(discountMinor)}</span>
+                  <span>-{formatINR(totals.discountMinor)}</span>
                 </div>
               )}
               <div className="flex justify-between text-text-secondary">
-                <span>Tax</span>
+                <span>
+                  Tax{' '}
+                  {taxShip.taxConfig?.pricing_mode === 'inclusive' ? '(Included)' : '(Estimated)'}
+                </span>
                 <span>
                   {taxShip.taxConfig
-                    ? `${formatINR(taxMinor)} (${taxShip.taxConfig.name})`
-                    : 'Unconfigured (Phase 5)'}
+                    ? `${formatINR(totals.taxTotalMinor)} (${taxShip.taxConfig.name})`
+                    : 'Not configured'}
                 </span>
               </div>
               <div className="flex justify-between text-text-secondary">
                 <span>Shipping</span>
                 <span>
-                  {taxShip.shippingMethod ? formatINR(shippingMinor) : 'Unconfigured (Phase 5)'}
+                  {taxShip.shippingMethod
+                    ? totals.shippingMinor === 0
+                      ? 'Free'
+                      : formatINR(totals.shippingMinor)
+                    : 'Not configured'}
                 </span>
               </div>
               <div className="flex justify-between border-t border-border-subtle pt-3 text-base font-semibold">
                 <span>Estimated Total</span>
-                <span>{formatINR(estimatedTotalMinor)}</span>
+                <span>{formatINR(totals.totalMinor)}</span>
               </div>
             </div>
 

@@ -11,7 +11,7 @@ import {
   storefrontService,
 } from '../../services/storefrontService';
 import { StorefrontLayout } from './components/StorefrontLayout';
-import { CustomerRegisterPage } from './pages/AuthPages';
+import { CustomerRegisterPage, ResetPasswordPage } from './pages/AuthPages';
 import { ProductDetailPage } from './pages/ProductDetailPage';
 import { ShopPage } from './pages/ShopPage';
 
@@ -275,6 +275,23 @@ describe('ELORIA Phase 2 Customer Storefront', () => {
     await user.type(screen.getByLabelText(/^password/i), 'Password123');
     await user.type(screen.getByLabelText(/confirm password/i), 'Mismatch123');
     await user.click(screen.getByRole('button', { name: /create account/i }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/do not match/i);
+  });
+
+  it('validates reset-password confirmation mismatch on /reset-password', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <StorefrontProvider>
+          <ResetPasswordPage />
+        </StorefrontProvider>
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText(/^new password/i), 'NewSecret123');
+    await user.type(screen.getByLabelText(/confirm new password/i), 'OtherSecret123');
+    await user.click(screen.getByRole('button', { name: /update password/i }));
 
     expect(screen.getByRole('alert')).toHaveTextContent(/do not match/i);
   });

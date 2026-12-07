@@ -11,6 +11,7 @@ export function CatalogueSection({
   categories,
   collections,
   suppliers,
+  taxConfigs = [],
   onRefresh,
   onFeedback,
 }) {
@@ -38,6 +39,8 @@ export function CatalogueSection({
   const [mrpInr, setMrpInr] = useState('85000');
   const [sellingInr, setSellingInr] = useState('79000');
   const [initialStock, setInitialStock] = useState('3');
+  const [hsnCode, setHsnCode] = useState('');
+  const [taxConfigId, setTaxConfigId] = useState('');
 
   // Image upload
   const [imageAlt, setImageAlt] = useState('');
@@ -91,6 +94,8 @@ export function CatalogueSection({
         supplier_id: supplierId || null,
         fulfilment_type: fulfilmentType,
         status: 'active',
+        hsn_code: hsnCode.trim(),
+        tax_config_id: taxConfigId || null,
         is_demo_seed: true,
         diamond: {
           diamond_type: diamondType,
@@ -306,6 +311,32 @@ export function CatalogueSection({
                     ))}
                   </select>
                 </label>
+                <label className="grid gap-1 text-xs font-medium">
+                  Product HSN Code (optional)
+                  <input
+                    value={hsnCode}
+                    onChange={(e) => setHsnCode(e.target.value)}
+                    placeholder="4-8 digits (e.g. 7113)"
+                    className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-sm"
+                  />
+                </label>
+                {taxConfigs.length > 0 && (
+                  <label className="grid gap-1 text-xs font-medium">
+                    Product GST Rule Override (optional)
+                    <select
+                      value={taxConfigId}
+                      onChange={(e) => setTaxConfigId(e.target.value)}
+                      className="rounded border border-sand-300 bg-surface-page px-3 py-2 text-sm"
+                    >
+                      <option value="">Use store default active tax rule</option>
+                      {taxConfigs.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} ({(t.gst_rate_bps / 100).toFixed(2)}%)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label className="grid gap-1 text-xs font-medium">
                   Collection / Line
                   <select

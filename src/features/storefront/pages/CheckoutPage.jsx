@@ -1,19 +1,40 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useStorefront } from '../../../context/StorefrontContext';
+import { calculateOrderTotals } from '../../../lib/gst';
 import { formatINR } from '../../../lib/money';
 import { validateAddressInput } from '../../../lib/validators';
 import { customerAccountService, storefrontService } from '../../../services/storefrontService';
 
+export function loadRazorpayCheckoutScript() {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined') {
+      resolve(false);
+      return;
+    }
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
 export function CheckoutPage() {
   const location = useLocation();
-  const { user, cartItems, clearCartState, notify } = useStorefront();
+  const { user, chrome, cartItems, clearCartState, notify } = useStorefront();
 
   const [addresses, setAddresses] = useState([]);
   const [selectedAddressId, setSelectedAddressId] = useState('');
   const [couponCode, setCouponCode] = useState(location.state?.couponCode || '');
   const [couponCheck, setCouponCheck] = useState(null);
   const [taxShip, setTaxShip] = useState({ taxConfig: null, shippingMethod: null });
+  const [paymentMethod, setPaymentMethod] = useState('razorpay');
   const [idempotencyKey] = useState(() =>
     typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID()
@@ -34,8 +55,14 @@ export function CheckoutPage() {
   });
 
   const [placingOrder, setPlacingOrder] = useState(false);
-  const [placedOrder, setPlacedOrder] = useState(null);
+  const [pendingOrder, setPendingOrder] = useState(null);
+  const [confirmedOrder, setConfirmedOrder] = useState(null);
+  const [issuedInvoice, setIssuedInvoice] = useState(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [error, setError] = useState(null);
+
+  const codEnabled = Boolean(chrome.settings?.cod_enabled);
+  const codMaxMinor = chrome.settings?.cod_max_order_minor ?? null;
 
   useEffect(() => {
     storefrontService
@@ -67,25 +94,46 @@ export function CheckoutPage() {
     }
   }, [couponCode, subtotalMinor]);
 
-  if (placedOrder) {
+  if (confirmedOrder) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-14">
         <div className="grid gap-4 rounded-xl border border-success bg-surface-card p-8 shadow-soft">
-          <p className="eyebrow text-success">Order Placed (Payment Pending)</p>
-          <h1 className="text-3xl">Order Reference: {placedOrder.order_number}</h1>
-          <p className="text-xs text-text-secondary">
-            Your order and immutable item snapshots have been recorded securely. Payment status is{' '}
-            <strong>{placedOrder.payment_status}</strong> — online payment gateway integration is
-            reserved for the next phase.
+          <p className="eyebrow text-success">
+            {confirmedOrder.payment_status === 'paid'
+              ? 'Payment Verified & Order Confirmed'
+              : 'Order Confirmed (COD Pending Collection)'}
           </p>
-          <p className="text-sm font-semibold">Total: {formatINR(placedOrder.total_minor)}</p>
+          <h1 className="text-3xl">Order Reference: {confirmedOrder.order_number}</h1>
+          <p className="text-xs text-text-secondary">
+            Payment status: <strong>{confirmedOrder.payment_status}</strong> · Fulfilment status:{' '}
+            <strong>{confirmedOrder.status}</strong>.
+          </p>
+          <p className="text-sm font-semibold">Total: {formatINR(confirmedOrder.total_minor)}</p>
           <div className="flex flex-wrap gap-3 pt-2">
             <Link
-              to={`/account/orders/${placedOrder.id}`}
+              to={`/account/orders/${confirmedOrder.id}`}
               className="rounded-full bg-olive-700 px-6 py-2.5 text-xs font-semibold text-ivory-50 no-underline"
             >
               View Order Details
             </Link>
+            {issuedInvoice?.status === 'issued' && (
+              <button
+                type="button"
+                disabled={downloadingPdf}
+                onClick={() => {
+                  setDownloadingPdf(true);
+                  void customerAccountService
+                    .downloadInvoicePdf(confirmedOrder.id, issuedInvoice.invoice_number)
+                    .catch((e) => notify('error', e.message))
+                    .finally(() => setDownloadingPdf(false));
+                }}
+                className="cursor-pointer rounded-full border border-olive-700 px-5 py-2.5 text-xs font-semibold text-olive-700"
+              >
+                {downloadingPdf
+                  ? 'Preparing PDF...'
+                  : `Download Invoice (${issuedInvoice.invoice_number})`}
+              </button>
+            )}
             <Link
               to="/shop"
               className="rounded-full border border-taupe-400 px-5 py-2.5 text-xs font-semibold text-text-primary no-underline"
@@ -117,7 +165,7 @@ export function CheckoutPage() {
     );
   }
 
-  if (cartItems.length === 0) {
+  if (cartItems.length === 0 && !pendingOrder) {
     return (
       <div className="mx-auto max-w-lg px-4 py-14 text-center">
         <h1 className="text-3xl">Your bag is empty</h1>
@@ -130,6 +178,20 @@ export function CheckoutPage() {
       </div>
     );
   }
+
+  const selectedAddress = addresses.find((a) => a.id === selectedAddressId) ?? null;
+  const discountMinor = couponCheck?.valid ? Number(couponCheck.discount_minor || 0) : 0;
+
+  const totals = calculateOrderTotals({
+    items: cartItems,
+    defaultTaxConfig: taxShip.taxConfig,
+    shippingMethod: taxShip.shippingMethod,
+    orderDiscountMinor: discountMinor,
+    sellerState: chrome.settings?.registered_state || '',
+    customerState: selectedAddress?.state || '',
+    postalCode: selectedAddress?.postal_code || '',
+    paymentMethod,
+  });
 
   const handleSaveNewAddress = async (e) => {
     e.preventDefault();
@@ -145,40 +207,129 @@ export function CheckoutPage() {
     notify('success', 'Delivery address added.');
   };
 
-  const handlePlaceOrder = async () => {
+  const launchRazorpayCheckout = async (orderPayload) => {
+    const loaded = await loadRazorpayCheckoutScript();
+    if (!loaded || !window.Razorpay) {
+      setError(
+        'Unable to load Razorpay Checkout script. Please check your network connection and retry.',
+      );
+      setPlacingOrder(false);
+      return;
+    }
+
+    const rzp = new window.Razorpay({
+      key: orderPayload.razorpayKeyId,
+      amount: orderPayload.amountMinor,
+      currency: orderPayload.currency || 'INR',
+      name: chrome.settings?.brand_name || 'ELORIA',
+      description: `Order ${orderPayload.orderNumber}`,
+      order_id: orderPayload.razorpayOrderId,
+      prefill: orderPayload.prefill,
+      theme: { color: '#514D38' },
+      modal: {
+        ondismiss: async () => {
+          await customerAccountService
+            .recordPaymentFailure({
+              orderId: orderPayload.orderId,
+              paymentAttemptId: orderPayload.paymentAttemptId,
+              cancelled: true,
+              reason: 'Customer closed checkout modal',
+            })
+            .catch(() => undefined);
+          setError('Payment was cancelled before completion. Your order is saved—you can retry.');
+          setPlacingOrder(false);
+        },
+      },
+      handler: async (response) => {
+        try {
+          const verified = await customerAccountService.verifyRazorpayPayment({
+            orderId: orderPayload.orderId,
+            razorpay_order_id: response.razorpay_order_id,
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature,
+          });
+          clearCartState();
+          setConfirmedOrder(verified.order);
+          setIssuedInvoice(verified.invoice || null);
+          notify('success', 'Payment verified and order confirmed.');
+        } catch (verifyErr) {
+          setError(
+            verifyErr instanceof Error
+              ? verifyErr.message
+              : 'Payment verification failed on server.',
+          );
+        } finally {
+          setPlacingOrder(false);
+        }
+      },
+    });
+
+    rzp.on('payment.failed', async (failResp) => {
+      const reason = failResp?.error?.description || 'Payment failed at gateway';
+      await customerAccountService
+        .recordPaymentFailure({
+          orderId: orderPayload.orderId,
+          paymentAttemptId: orderPayload.paymentAttemptId,
+          cancelled: false,
+          code: failResp?.error?.code || '',
+          reason,
+        })
+        .catch(() => undefined);
+      setError(`${reason}. Your order (${orderPayload.orderNumber}) is preserved for retry.`);
+      setPlacingOrder(false);
+    });
+
+    rzp.open();
+  };
+
+  const handlePlaceOrPayOrder = async (forceNewAttempt = false) => {
     setError(null);
-    if (!selectedAddressId) {
+    if (!selectedAddressId && !pendingOrder) {
       setError('Please select or add a delivery address.');
       return;
     }
+    if (!totals.pincodeServiceable) {
+      setError(`Delivery to pincode ${selectedAddress?.postal_code} is unavailable.`);
+      return;
+    }
+
     setPlacingOrder(true);
     try {
-      const order = await customerAccountService.placeOrder({
+      const payload = await customerAccountService.createPaymentOrder({
         addressId: selectedAddressId,
         items: cartItems,
         couponCode: couponCheck?.valid ? couponCheck.code : '',
         idempotencyKey,
+        orderId: pendingOrder?.orderId || undefined,
+        paymentMethod,
+        forceNewAttempt,
       });
-      clearCartState();
-      setPlacedOrder(order);
+
+      if (payload.alreadySettled) {
+        clearCartState();
+        setConfirmedOrder(payload.order);
+        setPlacingOrder(false);
+        return;
+      }
+
+      if (payload.paymentMethod === 'cod') {
+        clearCartState();
+        setConfirmedOrder(payload.order);
+        notify('success', 'COD order confirmed.');
+        setPlacingOrder(false);
+        return;
+      }
+
+      setPendingOrder(payload);
+      await launchRazorpayCheckout(payload);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Checkout validation failed.');
-    } finally {
+      setError(err instanceof Error ? err.message : 'Unable to initiate payment.');
       setPlacingOrder(false);
     }
   };
 
-  const discountMinor = couponCheck?.valid ? Number(couponCheck.discount_minor || 0) : 0;
-  const taxableMinor = Math.max(0, subtotalMinor - discountMinor);
-  const taxMinor = taxShip.taxConfig
-    ? Math.floor((taxableMinor * taxShip.taxConfig.gst_rate_bps) / 10000)
-    : 0;
-  const shippingMinor = taxShip.shippingMethod
-    ? taxShip.shippingMethod.free_shipping_threshold_minor !== null &&
-      taxableMinor >= taxShip.shippingMethod.free_shipping_threshold_minor
-      ? 0
-      : taxShip.shippingMethod.flat_fee_minor
-    : 0;
+  const codAllowedForAmount =
+    codEnabled && (codMaxMinor === null || totals.totalMinor <= Number(codMaxMinor));
 
   return (
     <div className="mx-auto max-w-[1320px] px-4 py-12 sm:px-8">
@@ -283,13 +434,61 @@ export function CheckoutPage() {
             </form>
           </section>
 
-          <section className="rounded-lg border border-champagne-500 bg-surface-soft p-5 text-xs">
-            <h2 className="text-2xl">2. Payment Status (Phase 5 Boundary)</h2>
-            <p className="mt-2 text-text-secondary">
-              No payment gateway is connected in this phase and no card details are collected.
-              Placing this order reserves ready stock and records your order with status{' '}
-              <strong>phase5_gated</strong> until payment gateway setup is completed.
-            </p>
+          <section className="rounded-lg border border-border-subtle bg-surface-card p-6 text-xs">
+            <h2 className="text-2xl">2. Payment Method</h2>
+            <div className="mt-4 grid gap-3">
+              <label
+                className={`flex cursor-pointer items-start gap-3 rounded border p-3 ${
+                  paymentMethod === 'razorpay'
+                    ? 'border-olive-700 bg-surface-soft'
+                    : 'border-border-subtle'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="payment-method"
+                  checked={paymentMethod === 'razorpay'}
+                  onChange={() => setPaymentMethod('razorpay')}
+                />
+                <span>
+                  <strong>Razorpay Secure Checkout</strong>
+                  <br />
+                  <span className="text-text-secondary">
+                    Supports UPI, Debit & Credit Cards, and Net Banking enabled on your ELORIA
+                    merchant account. Verified server-side via HMAC signature.
+                  </span>
+                </span>
+              </label>
+
+              {codEnabled && (
+                <label
+                  className={`flex items-start gap-3 rounded border p-3 ${
+                    codAllowedForAmount ? 'cursor-pointer' : 'opacity-60'
+                  } ${
+                    paymentMethod === 'cod'
+                      ? 'border-olive-700 bg-surface-soft'
+                      : 'border-border-subtle'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="payment-method"
+                    disabled={!codAllowedForAmount}
+                    checked={paymentMethod === 'cod'}
+                    onChange={() => setPaymentMethod('cod')}
+                  />
+                  <span>
+                    <strong>Cash on Delivery (COD)</strong>
+                    <br />
+                    <span className="text-text-secondary">
+                      {codAllowedForAmount
+                        ? 'Pay upon insured doorstep delivery.'
+                        : `Available only up to ${formatINR(codMaxMinor)}.`}
+                    </span>
+                  </span>
+                </label>
+              )}
+            </div>
           </section>
         </div>
 
@@ -328,37 +527,79 @@ export function CheckoutPage() {
           <div className="grid gap-2 border-t border-border-subtle pt-3">
             <div className="flex justify-between">
               <span>Subtotal</span>
-              <span>{formatINR(subtotalMinor)}</span>
+              <span>{formatINR(totals.subtotalMinor)}</span>
             </div>
-            {discountMinor > 0 && (
+            {totals.discountMinor > 0 && (
               <div className="flex justify-between text-success">
                 <span>Coupon ({couponCheck.code})</span>
-                <span>-{formatINR(discountMinor)}</span>
+                <span>-{formatINR(totals.discountMinor)}</span>
+              </div>
+            )}
+            {taxShip.taxConfig ? (
+              <>
+                {totals.cgstTotalMinor > 0 && (
+                  <div className="flex justify-between text-text-secondary">
+                    <span>CGST</span>
+                    <span>{formatINR(totals.cgstTotalMinor)}</span>
+                  </div>
+                )}
+                {totals.sgstTotalMinor > 0 && (
+                  <div className="flex justify-between text-text-secondary">
+                    <span>SGST</span>
+                    <span>{formatINR(totals.sgstTotalMinor)}</span>
+                  </div>
+                )}
+                {totals.igstTotalMinor > 0 && (
+                  <div className="flex justify-between text-text-secondary">
+                    <span>IGST ({totals.supplyType.replace('_', ' ')})</span>
+                    <span>{formatINR(totals.igstTotalMinor)}</span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="flex justify-between text-text-secondary">
+                <span>GST / Tax</span>
+                <span>Not configured</span>
               </div>
             )}
             <div className="flex justify-between text-text-secondary">
-              <span>Tax</span>
-              <span>{taxShip.taxConfig ? formatINR(taxMinor) : 'Unconfigured (Phase 5)'}</span>
-            </div>
-            <div className="flex justify-between text-text-secondary">
               <span>Shipping</span>
               <span>
-                {taxShip.shippingMethod ? formatINR(shippingMinor) : 'Unconfigured (Phase 5)'}
+                {taxShip.shippingMethod
+                  ? totals.shippingMinor === 0
+                    ? 'Free'
+                    : formatINR(totals.shippingMinor)
+                  : 'Not configured'}
               </span>
             </div>
+            {totals.codFeeMinor > 0 && (
+              <div className="flex justify-between text-text-secondary">
+                <span>COD Handling Fee</span>
+                <span>{formatINR(totals.codFeeMinor)}</span>
+              </div>
+            )}
+            {totals.shippingEtaLabel && (
+              <p className="text-[11px] text-text-muted">{totals.shippingEtaLabel}</p>
+            )}
             <div className="flex justify-between border-t border-border-subtle pt-3 text-base font-semibold">
               <span>Order Total</span>
-              <span>{formatINR(taxableMinor + taxMinor + shippingMinor)}</span>
+              <span>{formatINR(totals.totalMinor)}</span>
             </div>
           </div>
 
           <button
             type="button"
-            disabled={placingOrder || !selectedAddressId}
-            onClick={() => void handlePlaceOrder()}
+            disabled={placingOrder || (!selectedAddressId && !pendingOrder)}
+            onClick={() => void handlePlaceOrPayOrder(Boolean(pendingOrder))}
             className="min-h-[44px] cursor-pointer rounded-full bg-olive-700 px-6 font-semibold text-ivory-50 hover:bg-olive-800 disabled:cursor-not-allowed disabled:opacity-55"
           >
-            {placingOrder ? 'Validating & Recording Order...' : 'Place Order (Payment Pending)'}
+            {placingOrder
+              ? 'Processing...'
+              : pendingOrder
+                ? `Retry Razorpay Payment (${pendingOrder.orderNumber})`
+                : paymentMethod === 'cod'
+                  ? 'Confirm COD Order'
+                  : 'Pay Securely with Razorpay'}
           </button>
         </aside>
       </div>

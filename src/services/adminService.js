@@ -1,5 +1,30 @@
 import { requireSupabase } from '../lib/supabase';
 import { ROLE_PERMISSIONS_FALLBACK } from '../lib/rbac';
+import { downloadAuthorizedPdf } from './storefrontService';
+
+async function fetchAdminApi(path, { method = 'GET', body } = {}) {
+  const supabase = requireSupabase();
+  const { data: sessionData } = await supabase.auth.getSession();
+  const token = sessionData?.session?.access_token;
+  if (!token) {
+    throw new Error('Staff session token missing. Please sign in again.');
+  }
+
+  const res = await fetch(path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json.error || `Admin API request failed (${res.status})`);
+  }
+  return json;
+}
 
 function unwrap({ data, error }) {
   if (error) {
@@ -259,26 +284,31 @@ export const adminService = {
 
   async createProduct(actor, input) {
     const supabase = requireSupabase();
-    const product = unwrap(
-      await supabase
-        .from('products')
-        .insert({
-          slug: input.slug,
-          title: input.title,
-          subtitle: input.subtitle || '',
-          description: input.description || '',
-          category_id: input.category_id,
-          subcategory_id: input.subcategory_id || null,
-          collection_id: input.collection_id || null,
-          supplier_id: input.supplier_id || null,
-          fulfilment_type: input.fulfilment_type,
-          status: input.status || 'draft',
-          care_instructions: input.care_instructions || '',
-          is_demo_seed: Boolean(input.is_demo_seed),
-        })
-        .select()
-        .single(),
-    );
+    const baseProduct = {
+      slug: input.slug,
+      title: input.title,
+      subtitle: input.subtitle || '',
+      description: input.description || '',
+      category_id: input.category_id,
+      subcategory_id: input.subcategory_id || null,
+      collection_id: input.collection_id || null,
+      supplier_id: input.supplier_id || null,
+      fulfilment_type: input.fulfilment_type,
+      status: input.status || 'draft',
+      care_instructions: input.care_instructions || '',
+      is_demo_seed: Boolean(input.is_demo_seed),
+    };
+    const extendedProduct = {
+      ...baseProduct,
+      hsn_code: input.hsn_code || '',
+      tax_config_id: input.tax_config_id || null,
+    };
+
+    let productRes = await supabase.from('products').insert(extendedProduct).select().single();
+    if (productRes.error && productRes.error.code === '42703') {
+      productRes = await supabase.from('products').insert(baseProduct).select().single();
+    }
+    const product = unwrap(productRes);
 
     if (input.diamond) {
       unwrap(
@@ -488,7 +518,7 @@ export const adminService = {
 
   async saveTaxConfig(actor, payload) {
     const supabase = requireSupabase();
-    const values = {
+    const baseValues = {
       name: payload.name,
       hsn_sac_code: payload.hsn_sac_code || '',
       gst_rate_bps: payload.gst_rate_bps,
@@ -500,11 +530,24 @@ export const adminService = {
       is_active: Boolean(payload.is_active),
       notes: payload.notes || '',
     };
-    const record = payload.id
-      ? unwrap(
-          await supabase.from('tax_configs').update(values).eq('id', payload.id).select().single(),
-        )
-      : unwrap(await supabase.from('tax_configs').insert(values).select().single());
+    const values = {
+      ...baseValues,
+      pricing_mode: payload.pricing_mode === 'inclusive' ? 'inclusive' : 'exclusive',
+      tax_category: payload.tax_category || 'general',
+      applies_to_shipping: Boolean(payload.applies_to_shipping),
+      tax_rounding_mode: payload.tax_rounding_mode === 'floor' ? 'floor' : 'half_up',
+    };
+
+    const runMutation = (vals) =>
+      payload.id
+        ? supabase.from('tax_configs').update(vals).eq('id', payload.id).select().single()
+        : supabase.from('tax_configs').insert(vals).select().single();
+
+    let res = await runMutation(values);
+    if (res.error && res.error.code === '42703') {
+      res = await runMutation(baseValues);
+    }
+    const record = unwrap(res);
 
     await logActivity(actor, {
       action: payload.id ? 'tax_config.updated' : 'tax_config.created',
@@ -530,7 +573,7 @@ export const adminService = {
 
   async saveShippingSetting(actor, payload) {
     const supabase = requireSupabase();
-    const values = {
+    const baseValues = {
       method_name: payload.method_name,
       courier_partner: payload.courier_partner || '',
       is_insured: Boolean(payload.is_insured),
@@ -542,16 +585,23 @@ export const adminService = {
       is_active: Boolean(payload.is_active),
       notes: payload.notes || '',
     };
-    const record = payload.id
-      ? unwrap(
-          await supabase
-            .from('shipping_settings')
-            .update(values)
-            .eq('id', payload.id)
-            .select()
-            .single(),
-        )
-      : unwrap(await supabase.from('shipping_settings').insert(values).select().single());
+    const values = {
+      ...baseValues,
+      delivery_eta_label: payload.delivery_eta_label || '',
+      made_to_order_extra_days: Number(payload.made_to_order_extra_days || 0),
+      cod_fee_minor: Number(payload.cod_fee_minor || 0),
+      pincode_rules: Array.isArray(payload.pincode_rules) ? payload.pincode_rules : [],
+    };
+    const runMutation = (vals) =>
+      payload.id
+        ? supabase.from('shipping_settings').update(vals).eq('id', payload.id).select().single()
+        : supabase.from('shipping_settings').insert(vals).select().single();
+
+    let res = await runMutation(values);
+    if (res.error && res.error.code === '42703') {
+      res = await runMutation(baseValues);
+    }
+    const record = unwrap(res);
 
     await logActivity(actor, {
       action: payload.id ? 'shipping_setting.updated' : 'shipping_setting.created',
@@ -641,6 +691,15 @@ export const adminService = {
   // Orders & Invoices
   async listOrders() {
     const supabase = requireSupabase();
+    const res = await supabase
+      .from('orders')
+      .select(
+        '*, order_items(*), order_status_history(*), invoices(*), payment_attempts(*), payment_refunds(*), shipments(*)',
+      )
+      .order('created_at', { ascending: false });
+
+    if (!res.error) return res.data ?? [];
+
     return (
       unwrap(
         await supabase
@@ -649,6 +708,105 @@ export const adminService = {
           .order('created_at', { ascending: false }),
       ) ?? []
     );
+  },
+
+  // Payments, Refunds & Webhooks
+  async listPayments() {
+    const supabase = requireSupabase();
+    const res = await supabase
+      .from('payment_attempts')
+      .select(
+        '*, order:orders(id, order_number, customer_id, customer_name, customer_email, status, payment_status, payment_method, total_minor, amount_paid_minor, amount_refunded_minor, invoices(*), payment_refunds(*))',
+      )
+      .order('created_at', { ascending: false });
+    if (res.error) {
+      return [];
+    }
+    return res.data ?? [];
+  },
+
+  async listWebhookEvents() {
+    const supabase = requireSupabase();
+    const res = await supabase
+      .from('payment_webhook_events')
+      .select('*')
+      .order('received_at', { ascending: false })
+      .limit(50);
+    if (res.error) {
+      return [];
+    }
+    return res.data ?? [];
+  },
+
+  async createRefund({ orderId, amountMinor, reason, reference, idempotencyKey }) {
+    return fetchAdminApi('/api/admin/refunds', {
+      method: 'POST',
+      body: { orderId, amountMinor, reason, reference, idempotencyKey },
+    });
+  },
+
+  async reconcileOrderPayment(orderId) {
+    return fetchAdminApi('/api/admin/payments/reconcile', {
+      method: 'POST',
+      body: { action: 'reconcile_razorpay', orderId },
+    });
+  },
+
+  async confirmCodCollection(orderId, collectedAmountMinor) {
+    return fetchAdminApi('/api/admin/payments/reconcile', {
+      method: 'POST',
+      body: { action: 'confirm_cod_collection', orderId, collectedAmountMinor },
+    });
+  },
+
+  async issueOrderInvoice(orderId) {
+    return fetchAdminApi('/api/admin/payments/reconcile', {
+      method: 'POST',
+      body: { action: 'issue_invoice', orderId },
+    });
+  },
+
+  async downloadInvoicePdf(orderId, invoiceNumber) {
+    const clean = String(invoiceNumber || orderId).replace(/[^A-Za-z0-9_-]/g, '-');
+    return downloadAuthorizedPdf(`/api/invoices/${encodeURIComponent(orderId)}`, `${clean}.pdf`);
+  },
+
+  async saveShipment(actor, payload) {
+    const supabase = requireSupabase();
+    const values = {
+      order_id: payload.order_id,
+      courier_partner: payload.courier_partner || '',
+      tracking_number: payload.tracking_number || '',
+      tracking_url: payload.tracking_url || '',
+      status: payload.status || 'pending',
+      is_insured: Boolean(payload.is_insured),
+      requires_signature: Boolean(payload.requires_signature),
+      dispatched_at:
+        payload.status === 'dispatched' && !payload.dispatched_at
+          ? new Date().toISOString()
+          : payload.dispatched_at || null,
+      delivered_at:
+        payload.status === 'delivered' && !payload.delivered_at
+          ? new Date().toISOString()
+          : payload.delivered_at || null,
+      rto_reason: payload.rto_reason || '',
+      notes: payload.notes || '',
+      updated_by: actor.id,
+    };
+    const record = unwrap(
+      await supabase.from('shipments').upsert(values, { onConflict: 'order_id' }).select().single(),
+    );
+    await logActivity(actor, {
+      action: 'shipment.updated',
+      entityType: 'shipment',
+      entityId: record.id,
+      afterSnapshot: record,
+    });
+    return record;
+  },
+
+  async getServerBusinessStatus() {
+    return fetchAdminApi('/api/admin/business-status', { method: 'GET' });
   },
 
   async transitionOrderStatus(orderId, toStatus, note) {
@@ -772,23 +930,47 @@ export const adminService = {
 
   async updateWebsiteSettings(actor, payload) {
     const supabase = requireSupabase();
-    const updated = unwrap(
-      await supabase
-        .from('website_settings')
-        .update({
-          brand_name: payload.brand_name,
-          tagline: payload.tagline || '',
-          support_email: payload.support_email || '',
-          support_phone: payload.support_phone || '',
-          currency_code: payload.currency_code || 'INR',
-          primary_logo_url: payload.primary_logo_url || '',
-          announcement_text: payload.announcement_text || '',
-          maintenance_mode: Boolean(payload.maintenance_mode),
-        })
-        .eq('id', 'default')
-        .select()
-        .single(),
-    );
+    const extendedValues = {
+      brand_name: payload.brand_name,
+      tagline: payload.tagline || '',
+      support_email: payload.support_email || '',
+      support_phone: payload.support_phone || '',
+      currency_code: payload.currency_code || 'INR',
+      primary_logo_url: payload.primary_logo_url || '',
+      announcement_text: payload.announcement_text || '',
+      maintenance_mode: Boolean(payload.maintenance_mode),
+      legal_name: payload.legal_name || '',
+      registered_address: payload.registered_address || '',
+      registered_state: payload.registered_state || '',
+      gstin: String(payload.gstin || '')
+        .trim()
+        .toUpperCase(),
+      invoice_prefix: String(payload.invoice_prefix || 'ELR')
+        .trim()
+        .toUpperCase(),
+      invoice_generation_trigger: payload.invoice_generation_trigger || 'on_payment_capture',
+      cod_enabled: Boolean(payload.cod_enabled),
+      cod_max_order_minor:
+        payload.cod_max_order_minor !== '' && payload.cod_max_order_minor !== null
+          ? Number(payload.cod_max_order_minor)
+          : null,
+      razorpay_mode: payload.razorpay_mode || 'unconfigured',
+      gst_configured: Boolean(payload.gst_configured),
+    };
+
+    const res = await supabase
+      .from('website_settings')
+      .update(extendedValues)
+      .eq('id', 'default')
+      .select()
+      .single();
+
+    if (res.error && res.error.code === '42703') {
+      throw new Error(
+        'Step 8 SQL migration (database_phase5_step8.sql) must be executed in Supabase SQL Editor before saving Legal, GST, Invoice, or COD fields.',
+      );
+    }
+    const updated = unwrap(res);
     await logActivity(actor, {
       action: 'website_settings.updated',
       entityType: 'website_settings',

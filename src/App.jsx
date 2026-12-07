@@ -7,6 +7,7 @@ import { ContentSettingsStaffSection } from './features/admin/ContentSettingsSta
 import { DashboardSection } from './features/admin/DashboardSection';
 import { InventoryPricingSection } from './features/admin/InventoryPricingSection';
 import { OrdersCustomersSection } from './features/admin/OrdersCustomersSection';
+import { PaymentsRefundsSection } from './features/admin/PaymentsRefundsSection';
 import { ReviewsModerationCard } from './features/admin/ReviewsModerationCard';
 import { TaxShippingSection } from './features/admin/TaxShippingSection';
 import { AdminLogin } from './features/auth/AdminLogin';
@@ -16,6 +17,7 @@ import {
   CustomerLoginPage,
   CustomerRegisterPage,
   ForgotPasswordPage,
+  ResetPasswordPage,
 } from './features/storefront/pages/AuthPages';
 import { CartPage } from './features/storefront/pages/CartPage';
 import { CheckoutPage } from './features/storefront/pages/CheckoutPage';
@@ -50,6 +52,9 @@ export function AdminPanelApp() {
   const [shippingSettings, setShippingSettings] = useState([]);
   const [coupons, setCoupons] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [webhookEvents, setWebhookEvents] = useState([]);
+  const [serverStatus, setServerStatus] = useState(null);
   const [customers, setCustomers] = useState([]);
   const [supportNotes, setSupportNotes] = useState([]);
   const [reviews, setReviews] = useState([]);
@@ -111,6 +116,12 @@ export function AdminPanelApp() {
       if (hasPermission(actor, 'orders:read')) {
         tasks.push(adminService.listOrders().then(setOrders));
       }
+      if (hasPermission(actor, 'payments:read')) {
+        tasks.push(adminService.listPayments().then(setPayments));
+      }
+      if (hasPermission(actor, 'payments:reconcile') || hasPermission(actor, 'audit:read')) {
+        tasks.push(adminService.listWebhookEvents().then(setWebhookEvents));
+      }
       if (hasPermission(actor, 'customers:read')) {
         tasks.push(adminService.listCustomers().then(setCustomers));
         tasks.push(adminService.listSupportNotes().then(setSupportNotes));
@@ -123,6 +134,12 @@ export function AdminPanelApp() {
       }
       if (hasPermission(actor, 'settings:write')) {
         tasks.push(adminService.getWebsiteSettings().then(setWebsiteSettings));
+        tasks.push(
+          adminService
+            .getServerBusinessStatus()
+            .then(setServerStatus)
+            .catch(() => null),
+        );
       }
       if (hasPermission(actor, 'staff:read')) {
         tasks.push(adminService.listStaff().then(setStaff));
@@ -182,6 +199,11 @@ export function AdminPanelApp() {
       id: 'orders',
       label: 'Orders & Customers',
       visible: hasPermission(actor, 'orders:read') || hasPermission(actor, 'customers:read'),
+    },
+    {
+      id: 'payments',
+      label: 'Payments & Refunds',
+      visible: hasPermission(actor, 'payments:read'),
     },
     {
       id: 'reviews',
@@ -270,6 +292,7 @@ export function AdminPanelApp() {
                   categories={categories}
                   collections={collections}
                   suppliers={suppliers}
+                  taxConfigs={taxConfigs}
                   onRefresh={loadAdminData}
                   onFeedback={(type, text) => setFeedback({ type, text })}
                 />
@@ -304,6 +327,16 @@ export function AdminPanelApp() {
                   onFeedback={(type, text) => setFeedback({ type, text })}
                 />
               )}
+              {activeNav === 'payments' && (
+                <PaymentsRefundsSection
+                  actor={actor}
+                  payments={payments}
+                  orders={orders}
+                  webhookEvents={webhookEvents}
+                  onRefresh={loadAdminData}
+                  onFeedback={(type, text) => setFeedback({ type, text })}
+                />
+              )}
               {activeNav === 'reviews' && (
                 <ReviewsModerationCard
                   actor={actor}
@@ -320,6 +353,7 @@ export function AdminPanelApp() {
                   section={activeNav}
                   banners={banners}
                   websiteSettings={websiteSettings}
+                  serverStatus={serverStatus}
                   staff={staff}
                   notifications={notifications}
                   activityLogs={activityLogs}
@@ -354,6 +388,7 @@ function StorefrontRoutes() {
           <Route path="/login" element={<CustomerLoginPage />} />
           <Route path="/register" element={<CustomerRegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/account" element={<AccountPage section="overview" />} />
           <Route path="/account/profile" element={<AccountPage section="profile" />} />
           <Route path="/account/addresses" element={<AccountPage section="addresses" />} />
