@@ -14,6 +14,7 @@ import {
 import { StorefrontLayout } from './components/StorefrontLayout';
 import { CustomerRegisterPage, ResetPasswordPage } from './pages/AuthPages';
 import { CheckoutPage } from './pages/CheckoutPage';
+import { InfoPage } from './pages/InfoPages';
 import { ProductDetailPage } from './pages/ProductDetailPage';
 import { ShopPage } from './pages/ShopPage';
 
@@ -414,5 +415,27 @@ describe('ELORIA Phase 2 Customer Storefront', () => {
       expect(screen.getByText(/Order Placed \(COD Pending Collection\)/i)).toBeInTheDocument();
       expect(screen.getByText(/Order Placed — ELR-COD-001/i)).toBeInTheDocument();
     });
+  });
+
+  it('renders complete Return, Exchange & Refund Policy page', () => {
+    render(
+      <MemoryRouter>
+        <StorefrontProvider>
+          <InfoPage pageKey="returns" />
+        </StorefrontProvider>
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen.getByRole('heading', { name: /Return, Exchange & Refund Policy/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/15 Days from Delivery/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/5–7 Business Days/i).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/1\. Return & Exchange Eligibility/i)).toBeInTheDocument();
+    expect(screen.getByText(/5\. Refund Methods & Timelines/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Request Return \/ Support/i })).toHaveAttribute(
+      'href',
+      '/contact',
+    );
   });
 });
