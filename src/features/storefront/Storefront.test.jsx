@@ -411,8 +411,8 @@ describe('ELORIA Phase 2 Customer Storefront', () => {
       expect(createOrderSpy).toHaveBeenCalledWith(
         expect.objectContaining({ paymentMethod: 'cod' }),
       );
-      expect(screen.getByText(/Order Confirmed \(COD Pending Collection\)/i)).toBeInTheDocument();
-      expect(screen.getByText(/Order Reference: ELR-COD-001/i)).toBeInTheDocument();
+      expect(screen.getByText(/Order Placed \(COD Pending Collection\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Order Placed — ELR-COD-001/i)).toBeInTheDocument();
     });
   });
 });

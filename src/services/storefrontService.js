@@ -669,7 +669,6 @@ export const customerAccountService = {
         payload?.paymentMethod === 'cod' &&
         (status === 0 ||
           status === 404 ||
-          status >= 500 ||
           msg.includes('SUPABASE_SERVICE_ROLE_KEY') ||
           msg.includes('Server configuration error'));
 

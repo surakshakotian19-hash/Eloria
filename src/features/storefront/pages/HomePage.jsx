@@ -39,43 +39,51 @@ export function HomePage() {
   return (
     <div>
       {/* Hero Section */}
-      <section className="border-b border-border-subtle bg-gradient-to-r from-ivory-100 via-cream-200/60 to-ivory-50 py-14 sm:py-20">
-        <div className="mx-auto grid max-w-[1320px] items-center gap-10 px-4 sm:px-8 lg:grid-cols-[1.05fr_0.95fr]">
-          <div className="grid gap-5">
+      <section className="relative overflow-hidden border-b border-border-subtle bg-[#f5ede1]">
+        {/* Mobile hero image stacked above copy */}
+        <div className="aspect-[16/10] w-full overflow-hidden lg:hidden">
+          <img
+            src={heroBanner?.image_url || '/hero-editorial.jpg'}
+            alt={heroBanner?.title || 'ELORIA Diamond Jewellery'}
+            className="h-full w-full object-cover object-left"
+          />
+        </div>
+
+        {/* Desktop full-bleed editorial background */}
+        <div className="pointer-events-none absolute inset-0 hidden lg:block">
+          <img
+            src={heroBanner?.image_url || '/hero-editorial.jpg'}
+            alt=""
+            aria-hidden="true"
+            className="h-full w-full object-cover object-left"
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-transparent via-[#f6efe5]/35 to-[#f7f1e8]/85" />
+        </div>
+
+        <div className="relative mx-auto flex max-w-[1320px] items-center px-4 py-10 sm:px-8 lg:min-h-[520px] lg:justify-end lg:py-20 xl:min-h-[580px]">
+          <div className="grid max-w-[540px] gap-5 lg:w-[46%] lg:pl-6">
             <p className="eyebrow">{heroBanner?.eyebrow || 'WARM EDITORIAL FINE JEWELLERY'}</p>
-            <h1 className="text-[clamp(2.25rem,4.5vw,4rem)]">
+            <h1 className="text-[clamp(2.25rem,4.4vw,3.9rem)] leading-[1.08] tracking-[-0.015em]">
               {heroBanner?.title || 'Quiet Brilliance in Every Facet'}
             </h1>
-            <p className="max-w-[52ch] text-base text-text-secondary">
+            <p className="max-w-[48ch] text-base leading-relaxed text-text-secondary">
               {heroBanner?.body ||
                 'Thoughtfully crafted diamond jewellery balancing understated warmth, enduring settings, and clear stone transparency.'}
             </p>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-3 pt-1">
               <Link
                 to={heroBanner?.cta_href || '/shop'}
                 className="inline-flex min-h-[46px] items-center justify-center rounded-full bg-olive-700 px-7 text-xs font-semibold tracking-wider text-ivory-50 no-underline transition-colors hover:bg-olive-800"
               >
-                {heroBanner?.cta_label || 'Shop Now'}
+                {heroBanner?.cta_label || 'Explore Collection'}
               </Link>
               <Link
                 to="/collections"
-                className="inline-flex min-h-[46px] items-center justify-center rounded-full border border-taupe-400 px-6 text-xs font-semibold tracking-wider text-text-primary no-underline transition-colors hover:bg-surface-soft"
+                className="inline-flex min-h-[46px] items-center justify-center rounded-full border border-taupe-400 bg-ivory-50/70 px-6 text-xs font-semibold tracking-wider text-text-primary no-underline transition-colors hover:bg-surface-soft"
               >
                 Explore Collections
               </Link>
             </div>
-          </div>
-
-          <div className="aspect-[4/3] overflow-hidden rounded-xl border border-border-subtle bg-surface-card shadow-soft">
-            {heroBanner?.image_url ? (
-              <img
-                src={heroBanner.image_url}
-                alt={heroBanner.title}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <JewelleryPreview categorySlug="rings" label="ELORIA Diamond Jewellery" />
-            )}
           </div>
         </div>
       </section>

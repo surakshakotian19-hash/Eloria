@@ -120,9 +120,13 @@ export function CheckoutPage() {
               ? 'Payment Verified & Order Confirmed'
               : confirmedOrder.payment_status === 'authorized'
                 ? 'Payment Authorized (Awaiting Capture)'
-                : 'Order Confirmed (COD Pending Collection)'}
+                : 'Order Placed (COD Pending Collection)'}
           </p>
-          <h1 className="text-3xl">Order Reference: {confirmedOrder.order_number}</h1>
+          <h1 className="text-3xl">
+            {confirmedOrder.payment_status === 'cod_pending'
+              ? `Order Placed — ${confirmedOrder.order_number}`
+              : `Order Reference: ${confirmedOrder.order_number}`}
+          </h1>
           <p className="text-xs text-text-secondary">
             Payment status: <strong>{confirmedOrder.payment_status}</strong> · Fulfilment status:{' '}
             <strong>{confirmedOrder.status}</strong>.
@@ -344,7 +348,7 @@ export function CheckoutPage() {
       if (payload.paymentMethod === 'cod') {
         clearCartState();
         setConfirmedOrder(payload.order);
-        notify('success', 'COD order confirmed.');
+        notify('success', 'Order placed (Cash on Delivery).');
         setPlacingOrder(false);
         return;
       }
