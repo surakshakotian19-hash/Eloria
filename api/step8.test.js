@@ -5,7 +5,7 @@ import { generateInvoicePdfBytes } from './_lib/invoicePdf.js';
 import { handleCreateOrder } from './payments/create-order.js';
 import { handleVerifyPayment } from './payments/verify.js';
 import { handlePaymentFailure } from './payments/failure.js';
-import { processRazorpayWebhook } from './webhooks/razorpay.js';
+import { POST as razorpayWebhookPost, processRazorpayWebhook } from './webhooks/razorpay.js';
 import { handleCreateRefund } from './admin/refunds.js';
 import { handleGetInvoicePdf } from './invoices/[orderId].js';
 
@@ -760,5 +760,14 @@ describe('ELORIA Step 8 Razorpay, Webhooks, Refunds, Invoices & Security', () =>
       order: db._state.orders[0],
     });
     expect(rawPdf.length).toBeGreaterThan(500);
+
+    // Web-standard Vercel POST(request) handler rejects missing/invalid webhook config cleanly
+    const mockReq = new Request('https://eloria-mauve.vercel.app/api/webhooks/razorpay', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': 'invalid' },
+      body: '{"event":"payment.captured"}',
+    });
+    const mockResp = await razorpayWebhookPost(mockReq);
+    expect(mockResp.status).toBe(500);
   });
 });

@@ -6,7 +6,7 @@
 - **Hardcoded `window.location.origin` in password reset (`storefrontService.js`):** Replaced with canonical `buildAppUrl('/reset-password')` + dedicated `ResetPasswordPage`.
 
 ## Open Observations / Pending Manual Actions
-1. **Step 8 & Phase 2 SQL Sync on Live Supabase:** Run [database_phase5_step8.sql](file:///c:/eloria/database_phase5_step8.sql) (and verify Section 6 of [database_phase2_customer.sql](file:///c:/eloria/database_phase2_customer.sql)) in Supabase SQL Editor before using live Razorpay checkout, webhooks, refunds, shipments, or PDF invoices on Vercel.
-2. **Server Secrets & Legal Confirmation Required:** Payment creation/verification, webhooks, refunds, and emails require Vercel server environment variables (`SUPABASE_SERVICE_ROLE_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`), and tax rules/invoices require owner confirmation of legal entity, registered state, GSTIN, and HSN/GST rates.
+1. **Vercel Server Environment Variables Missing (`CRITICAL FOR RAZORPAY`):** Live HTTP probe on `2026-12-31` confirmed `/api/payments/create-order`, `/api/webhooks/razorpay`, and `/api/admin/business-status` return HTTP `500` (`SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required`). Owner must configure `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_URL`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, and `VITE_RAZORPAY_KEY_ID` in Vercel Project Settings and redeploy.
+2. **Razorpay Mode & Tax Rules Unconfigured in Admin:** Live `website_settings.razorpay_mode` is `'unconfigured'` and `tax_configs` has `0` rows pending owner Test Mode configuration.
 3. **Filename mismatch & missing visual ref:** Canonical design doc is `ref/DESIGN (1).md`; AURELLE reference screenshot is absent from `ref/`.
 4. **Logo vs Design Spec Conflict:** `ref/Eloria Timeless Elegance Logo.png` uses 3D metallic gradients and stays reserved for optional hero/packaging while headers use the clean serif `ELORIA` wordmark.

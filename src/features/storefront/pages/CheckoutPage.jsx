@@ -101,7 +101,9 @@ export function CheckoutPage() {
           <p className="eyebrow text-success">
             {confirmedOrder.payment_status === 'paid'
               ? 'Payment Verified & Order Confirmed'
-              : 'Order Confirmed (COD Pending Collection)'}
+              : confirmedOrder.payment_status === 'authorized'
+                ? 'Payment Authorized (Awaiting Capture)'
+                : 'Order Confirmed (COD Pending Collection)'}
           </p>
           <h1 className="text-3xl">Order Reference: {confirmedOrder.order_number}</h1>
           <p className="text-xs text-text-secondary">
@@ -447,6 +449,7 @@ export function CheckoutPage() {
                 <input
                   type="radio"
                   name="payment-method"
+                  disabled={Boolean(pendingOrder)}
                   checked={paymentMethod === 'razorpay'}
                   onChange={() => setPaymentMethod('razorpay')}
                 />
@@ -473,7 +476,7 @@ export function CheckoutPage() {
                   <input
                     type="radio"
                     name="payment-method"
-                    disabled={!codAllowedForAmount}
+                    disabled={!codAllowedForAmount || Boolean(pendingOrder)}
                     checked={paymentMethod === 'cod'}
                     onChange={() => setPaymentMethod('cod')}
                   />

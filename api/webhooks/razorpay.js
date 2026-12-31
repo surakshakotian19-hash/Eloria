@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { readRawBody, sendError, sendJson } from '../_lib/http.js';
 import {
   sendOrderConfirmationEmail,
   sendPaymentFailedEmail,
@@ -11,12 +10,6 @@ import {
   verifyWebhookSignature,
 } from '../_lib/razorpay.js';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
-
-export const config = {
-  api: {
-    bodyParser: false,
-  },
-};
 
 export async function processRazorpayWebhook({
   adminClient,
@@ -355,31 +348,27 @@ export async function processRazorpayWebhook({
   }
 }
 
-export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return sendError(res, 405, 'Method not allowed');
-  }
-
+// Web-standard Vercel Function handler: reads exact unparsed HTTP bytes without framework body parsing
+export async function POST(request) {
   try {
-    const rawBody = await readRawBody(req);
-    const signature = String(req.headers['x-razorpay-signature'] || '');
-    const eventIdHeader = String(req.headers['x-razorpay-event-id'] || '');
+    const rawBuffer = Buffer.from(await request.arrayBuffer());
+    const signature = String(request.headers.get('x-razorpay-signature') || '');
+    const eventIdHeader = String(request.headers.get('x-razorpay-event-id') || '');
     const adminClient = getSupabaseAdmin();
     const razorpayConfig = getRazorpayServerConfig();
 
     const result = await processRazorpayWebhook({
       adminClient,
-      rawBody,
+      rawBody: rawBuffer,
       signature,
       eventIdHeader,
       razorpayConfig,
     });
-    return sendJson(res, 200, result);
+    return Response.json(result, { status: 200 });
   } catch (err) {
-    return sendError(
-      res,
-      err.statusCode || 500,
-      err instanceof Error ? err.message : 'Webhook processing failed.',
+    return Response.json(
+      { error: err instanceof Error ? err.message : 'Webhook processing failed.' },
+      { status: err.statusCode || 500 },
     );
   }
 }
