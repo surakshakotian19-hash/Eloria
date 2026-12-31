@@ -753,10 +753,28 @@ export const adminService = {
   },
 
   async confirmCodCollection(orderId, collectedAmountMinor) {
-    return fetchAdminApi('/api/admin/payments/reconcile', {
-      method: 'POST',
-      body: { action: 'confirm_cod_collection', orderId, collectedAmountMinor },
-    });
+    try {
+      return await fetchAdminApi('/api/admin/payments/reconcile', {
+        method: 'POST',
+        body: { action: 'confirm_cod_collection', orderId, collectedAmountMinor },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (
+        !msg.includes('SUPABASE_SERVICE_ROLE_KEY') &&
+        !msg.includes('Server configuration error')
+      ) {
+        throw err;
+      }
+      const supabase = requireSupabase();
+      const order = unwrap(
+        await supabase.rpc('confirm_cod_collection', {
+          p_order_id: orderId,
+          p_collected_amount_minor: collectedAmountMinor,
+        }),
+      );
+      return { reconciled: true, order };
+    }
   },
 
   async issueOrderInvoice(orderId) {

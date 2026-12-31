@@ -7,11 +7,13 @@ import { StorefrontProvider } from '../../context/StorefrontContext';
 import { validateAddressInput, validateReviewInput } from '../../lib/validators';
 import {
   computeReviewSummary,
+  customerAccountService,
   getVariantAvailableStock,
   storefrontService,
 } from '../../services/storefrontService';
 import { StorefrontLayout } from './components/StorefrontLayout';
 import { CustomerRegisterPage, ResetPasswordPage } from './pages/AuthPages';
+import { CheckoutPage } from './pages/CheckoutPage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
 import { ShopPage } from './pages/ShopPage';
 
@@ -294,5 +296,123 @@ describe('ELORIA Phase 2 Customer Storefront', () => {
     await user.click(screen.getByRole('button', { name: /update password/i }));
 
     expect(screen.getByRole('alert')).toHaveTextContent(/do not match/i);
+  });
+
+  it('displays Cash on Delivery option on Checkout when enabled and places COD order', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(
+      'eloria_guest_cart_v1',
+      JSON.stringify([
+        {
+          variantId: 'var-1',
+          productId: 'prod-1',
+          slug: 'solitaire-ring',
+          title: 'Solitaire Ring',
+          sku: 'ELR-RING-001',
+          variantLabel: 'Yellow Gold',
+          unitPriceMinor: 2500000,
+          quantity: 1,
+        },
+      ]),
+    );
+
+    vi.spyOn(storefrontService, 'getPublicChrome').mockResolvedValue({
+      settings: { brand_name: 'ELORIA', cod_enabled: true, razorpay_mode: 'test' },
+      banners: [],
+      categories: [],
+      collections: [],
+    });
+    vi.spyOn(storefrontService, 'getActiveTaxAndShipping').mockResolvedValue({
+      taxConfig: null,
+      shippingMethod: {
+        flat_fee_minor: 0,
+        free_shipping_threshold_minor: null,
+        cod_fee_minor: 20000,
+      },
+      storeConfig: { cod_enabled: true, cod_max_order_minor: 5000000, razorpay_mode: 'test' },
+    });
+
+    vi.spyOn(customerAccountService, 'listAddresses').mockResolvedValue([
+      {
+        id: 'addr-1',
+        label: 'Home',
+        recipient_name: 'Ananya Rao',
+        phone: '9876543210',
+        line1: '12 Marine Drive',
+        city: 'Mumbai',
+        state: 'Maharashtra',
+        postal_code: '400001',
+      },
+    ]);
+    const createOrderSpy = vi
+      .spyOn(customerAccountService, 'createPaymentOrder')
+      .mockResolvedValue({
+        paymentMethod: 'cod',
+        orderId: 'ord-cod-1',
+        order: {
+          id: 'ord-cod-1',
+          order_number: 'ELR-COD-001',
+          status: 'confirmed',
+          payment_status: 'cod_pending',
+          total_minor: 2520000,
+        },
+      });
+
+    // Render with simulated signed-in customer session via mock supabase getSession/getProfile
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://example.supabase.co');
+    vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_test_key');
+    const supaMod = await import('../../lib/supabase');
+    vi.spyOn(supaMod, 'getSupabaseClient').mockReturnValue({
+      auth: {
+        getSession: async () => ({ data: { session: { user: { id: 'cust-1' } } } }),
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+      },
+    });
+    const authSvc = await import('../../services/storefrontService');
+    vi.spyOn(authSvc.customerAuthService, 'getProfile').mockResolvedValue({
+      id: 'cust-1',
+      email: 'ananya@example.com',
+      full_name: 'Ananya Rao',
+      role: 'customer',
+      is_active: true,
+    });
+    vi.spyOn(customerAccountService, 'listWishlist').mockResolvedValue([]);
+    vi.spyOn(customerAccountService, 'syncCartItem').mockResolvedValue(undefined);
+    vi.spyOn(customerAccountService, 'loadDbCart').mockResolvedValue({
+      cartId: 'c1',
+      items: [
+        {
+          quantity: 1,
+          variant: {
+            ...SAMPLE_PRODUCT.product_variants[0],
+            selling_price_minor: 2500000,
+            product: SAMPLE_PRODUCT,
+          },
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/checkout']}>
+        <StorefrontProvider>
+          <CheckoutPage />
+        </StorefrontProvider>
+      </MemoryRouter>,
+    );
+
+    const codRadio = await screen.findByRole('radio', { name: /Cash on Delivery \(COD\)/i });
+    expect(codRadio).toBeEnabled();
+    await user.click(codRadio);
+
+    expect(await screen.findByText('COD Handling Fee')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Confirm COD Order/i }));
+
+    await waitFor(() => {
+      expect(createOrderSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ paymentMethod: 'cod' }),
+      );
+      expect(screen.getByText(/Order Confirmed \(COD Pending Collection\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Order Reference: ELR-COD-001/i)).toBeInTheDocument();
+    });
   });
 });

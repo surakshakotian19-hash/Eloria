@@ -15,6 +15,7 @@ export function PaymentsRefundsSection({
   onFeedback,
 }) {
   const canReconcile = hasPermission(actor, 'payments:reconcile');
+  const canConfirmCod = canReconcile || hasPermission(actor, 'orders:write');
   const canRefund = hasPermission(actor, 'refunds:write');
 
   const [search, setSearch] = useState('');
@@ -245,7 +246,7 @@ export function PaymentsRefundsSection({
                         Reconcile Razorpay
                       </button>
                     )}
-                    {canReconcile &&
+                    {canConfirmCod &&
                       order?.payment_method === 'cod' &&
                       order?.payment_status === 'cod_pending' && (
                         <button

@@ -386,9 +386,9 @@ export const storefrontService = {
 
   async getActiveTaxAndShipping() {
     const supabase = getSupabaseClient();
-    if (!supabase) return { taxConfig: null, shippingMethod: null };
+    if (!supabase) return { taxConfig: null, shippingMethod: null, storeConfig: null };
 
-    const [taxRes, shipRes] = await Promise.all([
+    const [taxRes, shipRes, settingsRes] = await Promise.all([
       supabase
         .from('tax_configs')
         .select('*')
@@ -403,11 +403,13 @@ export const storefrontService = {
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle(),
+      supabase.from('website_settings').select('*').eq('id', 'default').maybeSingle(),
     ]);
 
     return {
       taxConfig: taxRes.data ?? null,
       shippingMethod: shipRes.data ?? null,
+      storeConfig: settingsRes.data ?? null,
     };
   },
 
@@ -653,10 +655,45 @@ export const customerAccountService = {
   },
 
   async createPaymentOrder(payload) {
-    return fetchAuthedJson('/api/payments/create-order', {
-      method: 'POST',
-      body: payload,
-    });
+    try {
+      return await fetchAuthedJson('/api/payments/create-order', {
+        method: 'POST',
+        body: payload,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const isServerUnconfigured =
+        payload?.paymentMethod === 'cod' &&
+        (msg.includes('SUPABASE_SERVICE_ROLE_KEY') ||
+          msg.includes('Server configuration error') ||
+          msg.includes('Request failed (5'));
+
+      if (!isServerUnconfigured) {
+        throw err;
+      }
+
+      // Direct PostgreSQL SECURITY DEFINER fallback for COD when backend service-role key is not yet attached
+      const supabase = requireSupabase();
+      const order = unwrap(
+        await supabase.rpc('place_cod_customer_order', {
+          p_address_id: payload.addressId,
+          p_items: (payload.items ?? []).map((i) => ({
+            variant_id: i.variantId || i.variant_id,
+            quantity: i.quantity,
+          })),
+          p_coupon_code: payload.couponCode || null,
+          p_idempotency_key: payload.idempotencyKey || null,
+        }),
+      );
+      return {
+        paymentMethod: 'cod',
+        orderId: order.id,
+        orderNumber: order.order_number,
+        amountMinor: order.total_minor,
+        currency: order.currency_code || 'INR',
+        order,
+      };
+    }
   },
 
   async verifyRazorpayPayment(payload) {

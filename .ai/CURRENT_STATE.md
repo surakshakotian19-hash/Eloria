@@ -14,7 +14,7 @@
 - `npm run format:check` (`prettier --check .`): **Passed**.
 - `npm run lint` (`eslint .`): **Passed** (`0` errors).
 - `npm run build` (`vite build`): **Passed** (`119 modules transformed` into `dist/`).
-- `npm test` (`vitest run`): **Passed (`28/28` tests across 6 files)** covering GST engine (`6/6`), Razorpay/Webhook/Refund/Invoice security (`5/5`), Storefront (`5/5`), Admin UI (`5/5`), Staff RBAC (`3/3`), and Domain validators (`4/4`).
+- `npm test` (`vitest run`): **Passed (`31/31` tests across 6 files)** covering GST engine (`6/6`), Razorpay/Webhook/Refund/COD/Invoice security (`6/6`), Storefront (`6/6`), Admin UI (`6/6`), Staff RBAC (`3/3`), and Domain validators (`4/4`).
 
 ## Exact Next Action
 1. Commit and push Step 8 changes to `origin/main` (after review) or execute `database_phase5_step8.sql` in Supabase SQL Editor.

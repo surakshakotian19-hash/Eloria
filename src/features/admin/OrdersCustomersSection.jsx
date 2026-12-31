@@ -14,6 +14,7 @@ export function OrdersCustomersSection({
   onFeedback,
 }) {
   const canWriteOrders = hasPermission(actor, 'orders:write');
+  const canConfirmCod = canWriteOrders || hasPermission(actor, 'payments:reconcile');
   const canManageShipments = hasPermission(actor, 'shipping:manage_shipments') || canWriteOrders;
   const canReadInvoices = hasPermission(actor, 'invoices:read');
   const canWriteCustomers = hasPermission(actor, 'customers:write');
@@ -54,6 +55,19 @@ export function OrdersCustomersSection({
       await onRefresh();
     } catch (err) {
       onFeedback('error', err instanceof Error ? err.message : 'Unable to issue invoice.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmCod = async (order) => {
+    setBusy(true);
+    try {
+      await adminService.confirmCodCollection(order.id, order.total_minor);
+      onFeedback('success', `COD collection recorded as paid for ${order.order_number}.`);
+      await onRefresh();
+    } catch (err) {
+      onFeedback('error', err instanceof Error ? err.message : 'Unable to confirm COD collection.');
     } finally {
       setBusy(false);
     }
@@ -247,6 +261,19 @@ export function OrdersCustomersSection({
                         Issue Invoice
                       </button>
                     )}
+
+                    {canConfirmCod &&
+                      order.payment_method === 'cod' &&
+                      order.payment_status === 'cod_pending' && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleConfirmCod(order)}
+                          className="cursor-pointer rounded-full bg-olive-700 px-3 py-1 font-semibold text-ivory-50"
+                        >
+                          Confirm COD Collected
+                        </button>
+                      )}
 
                     {canManageShipments && (
                       <button

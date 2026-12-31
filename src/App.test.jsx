@@ -3,9 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AdminPanelApp } from './App';
 import { DashboardSection } from './features/admin/DashboardSection';
+import { OrdersCustomersSection } from './features/admin/OrdersCustomersSection';
 import { PaymentsRefundsSection } from './features/admin/PaymentsRefundsSection';
 import { TaxShippingSection } from './features/admin/TaxShippingSection';
 import { AdminLogin } from './features/auth/AdminLogin';
+import { adminService } from './services/adminService';
 
 describe('ELORIA Admin Panel UI (JavaScript + React + Tailwind)', () => {
   afterEach(() => {
@@ -185,5 +187,49 @@ describe('ELORIA Admin Panel UI (JavaScript + React + Tailwind)', () => {
 
     await user.selectOptions(screen.getByLabelText(/filter payment status/i), 'failed');
     expect(screen.getByText(/No payment transactions found/i)).toBeInTheDocument();
+  });
+
+  it('allows order_manager to confirm COD collection directly inside OrdersCustomersSection', async () => {
+    const user = userEvent.setup();
+    const onFeedback = vi.fn();
+    const codSpy = vi
+      .spyOn(adminService, 'confirmCodCollection')
+      .mockResolvedValue({ reconciled: true });
+
+    render(
+      <OrdersCustomersSection
+        actor={{
+          id: 'staff-1',
+          role: 'order_manager',
+          isActive: true,
+          permissions: ['orders:read', 'orders:write', 'customers:read', 'invoices:read'],
+        }}
+        orders={[
+          {
+            id: 'ord-cod-9',
+            order_number: 'ELR-COD-009',
+            customer_name: 'Riya Patel',
+            customer_email: 'riya@example.com',
+            status: 'confirmed',
+            payment_method: 'cod',
+            payment_status: 'cod_pending',
+            tax_total_minor: 0,
+            shipping_minor: 20000,
+            total_minor: 2520000,
+            order_items: [],
+          },
+        ]}
+        customers={[]}
+        supportNotes={[]}
+        onRefresh={vi.fn()}
+        onFeedback={onFeedback}
+      />,
+    );
+
+    const codBtn = screen.getByRole('button', { name: /confirm cod collected/i });
+    await user.click(codBtn);
+
+    expect(codSpy).toHaveBeenCalledWith('ord-cod-9', 2520000);
+    codSpy.mockRestore();
   });
 });

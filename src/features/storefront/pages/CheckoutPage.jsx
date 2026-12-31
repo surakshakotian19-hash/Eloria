@@ -33,8 +33,13 @@ export function CheckoutPage() {
   const [selectedAddressId, setSelectedAddressId] = useState('');
   const [couponCode, setCouponCode] = useState(location.state?.couponCode || '');
   const [couponCheck, setCouponCheck] = useState(null);
-  const [taxShip, setTaxShip] = useState({ taxConfig: null, shippingMethod: null });
+  const [taxShip, setTaxShip] = useState({
+    taxConfig: null,
+    shippingMethod: null,
+    storeConfig: null,
+  });
   const [paymentMethod, setPaymentMethod] = useState('razorpay');
+  const [userPickedMethod, setUserPickedMethod] = useState(false);
   const [idempotencyKey] = useState(() =>
     typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID()
@@ -61,13 +66,25 @@ export function CheckoutPage() {
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [error, setError] = useState(null);
 
-  const codEnabled = Boolean(chrome.settings?.cod_enabled);
-  const codMaxMinor = chrome.settings?.cod_max_order_minor ?? null;
+  const effectiveSettings = taxShip.storeConfig ?? chrome.settings;
+  const codEnabled = Boolean(effectiveSettings?.cod_enabled);
+  const codMaxMinor = effectiveSettings?.cod_max_order_minor ?? null;
+  const razorpayMode = effectiveSettings?.razorpay_mode || 'unconfigured';
 
   useEffect(() => {
     storefrontService
       .getActiveTaxAndShipping()
-      .then(setTaxShip)
+      .then((res) => {
+        setTaxShip(res);
+        const cfg = res.storeConfig ?? chrome.settings;
+        if (
+          !userPickedMethod &&
+          cfg?.cod_enabled &&
+          (cfg?.razorpay_mode || 'unconfigured') === 'unconfigured'
+        ) {
+          setPaymentMethod('cod');
+        }
+      })
       .catch(() => undefined);
     if (user) {
       customerAccountService
@@ -78,7 +95,7 @@ export function CheckoutPage() {
         })
         .catch(() => undefined);
     }
-  }, [user]);
+  }, [user, chrome.settings, userPickedMethod]);
 
   const subtotalMinor = cartItems.reduce(
     (sum, item) => sum + item.unitPriceMinor * item.quantity,
@@ -109,6 +126,8 @@ export function CheckoutPage() {
           <p className="text-xs text-text-secondary">
             Payment status: <strong>{confirmedOrder.payment_status}</strong> · Fulfilment status:{' '}
             <strong>{confirmedOrder.status}</strong>.
+            {confirmedOrder.payment_status === 'cod_pending' &&
+              ` Keep ${formatINR(confirmedOrder.total_minor)} ready to pay upon insured doorstep delivery.`}
           </p>
           <p className="text-sm font-semibold">Total: {formatINR(confirmedOrder.total_minor)}</p>
           <div className="flex flex-wrap gap-3 pt-2">
@@ -189,7 +208,7 @@ export function CheckoutPage() {
     defaultTaxConfig: taxShip.taxConfig,
     shippingMethod: taxShip.shippingMethod,
     orderDiscountMinor: discountMinor,
-    sellerState: chrome.settings?.registered_state || '',
+    sellerState: effectiveSettings?.registered_state || '',
     customerState: selectedAddress?.state || '',
     postalCode: selectedAddress?.postal_code || '',
     paymentMethod,
@@ -292,6 +311,10 @@ export function CheckoutPage() {
     }
     if (!totals.pincodeServiceable) {
       setError(`Delivery to pincode ${selectedAddress?.postal_code} is unavailable.`);
+      return;
+    }
+    if (paymentMethod === 'cod' && (!codEnabled || !codAllowedForAmount)) {
+      setError('Cash on Delivery is unavailable for this order amount.');
       return;
     }
 
@@ -451,10 +474,16 @@ export function CheckoutPage() {
                   name="payment-method"
                   disabled={Boolean(pendingOrder)}
                   checked={paymentMethod === 'razorpay'}
-                  onChange={() => setPaymentMethod('razorpay')}
+                  onChange={() => {
+                    setUserPickedMethod(true);
+                    setPaymentMethod('razorpay');
+                  }}
                 />
                 <span>
-                  <strong>Razorpay Secure Checkout</strong>
+                  <strong>
+                    Razorpay Secure Checkout
+                    {razorpayMode === 'test' ? ' (Test Mode)' : ''}
+                  </strong>
                   <br />
                   <span className="text-text-secondary">
                     Supports UPI, Debit & Credit Cards, and Net Banking enabled on your ELORIA
@@ -478,14 +507,19 @@ export function CheckoutPage() {
                     name="payment-method"
                     disabled={!codAllowedForAmount || Boolean(pendingOrder)}
                     checked={paymentMethod === 'cod'}
-                    onChange={() => setPaymentMethod('cod')}
+                    onChange={() => {
+                      setUserPickedMethod(true);
+                      setPaymentMethod('cod');
+                    }}
                   />
                   <span>
                     <strong>Cash on Delivery (COD)</strong>
                     <br />
                     <span className="text-text-secondary">
                       {codAllowedForAmount
-                        ? 'Pay upon insured doorstep delivery.'
+                        ? taxShip.shippingMethod?.cod_fee_minor > 0
+                          ? `Pay upon insured doorstep delivery (+${formatINR(taxShip.shippingMethod.cod_fee_minor)} COD handling fee).`
+                          : 'Pay upon insured doorstep delivery.'
                         : `Available only up to ${formatINR(codMaxMinor)}.`}
                     </span>
                   </span>

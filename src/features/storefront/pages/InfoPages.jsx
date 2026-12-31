@@ -45,7 +45,10 @@ export function InfoPage({ pageKey }) {
       eyebrow: 'Fulfilment',
       title: 'Shipping Policy',
       paragraphs: [
-        'Insured high-value jewellery courier partners, signature-required delivery procedures, and exact transit timelines await final Phase 5 logistics approval.',
+        'Insured high-value jewellery deliveries require signature confirmation at the destination address.',
+        chrome.settings?.cod_enabled
+          ? 'Cash on Delivery (COD) is available on eligible orders at checkout, alongside secure online payment via Razorpay.'
+          : 'Online payment options are presented at checkout based on active merchant payment configuration.',
       ],
     },
     returns: {

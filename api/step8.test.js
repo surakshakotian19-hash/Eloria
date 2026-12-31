@@ -6,6 +6,7 @@ import { handleCreateOrder } from './payments/create-order.js';
 import { handleVerifyPayment } from './payments/verify.js';
 import { handlePaymentFailure } from './payments/failure.js';
 import { POST as razorpayWebhookPost, processRazorpayWebhook } from './webhooks/razorpay.js';
+import { handleAdminPaymentAction } from './admin/payments/reconcile.js';
 import { handleCreateRefund } from './admin/refunds.js';
 import { handleGetInvoicePdf } from './invoices/[orderId].js';
 
@@ -769,5 +770,101 @@ describe('ELORIA Step 8 Razorpay, Webhooks, Refunds, Invoices & Security', () =>
     });
     const mockResp = await razorpayWebhookPost(mockReq);
     expect(mockResp.status).toBe(500);
+  });
+
+  it('creates COD orders in cod_pending state with COD cap & fee, and confirms collection only via authorised staff', async () => {
+    const db = createMockSupabase({
+      website_settings: [
+        {
+          id: 'default',
+          brand_name: 'ELORIA',
+          legal_name: 'ELORIA Diamonds Pvt Ltd',
+          registered_address: 'Mumbai',
+          registered_state: 'Maharashtra',
+          cod_enabled: true,
+          cod_max_order_minor: 6000000, // INR 60,000 cap
+        },
+      ],
+      shipping_settings: [
+        {
+          id: 'ship-1',
+          method_name: 'Insured COD Vault Delivery',
+          courier_partner: 'BlueDart Vault',
+          is_insured: true,
+          requires_signature: true,
+          flat_fee_minor: 0,
+          free_shipping_threshold_minor: null,
+          cod_fee_minor: 25000, // INR 250 COD handling fee
+          is_active: true,
+        },
+      ],
+      inventory_items: [{ variant_id: 'var-1', quantity_on_hand: 3, quantity_reserved: 0 }],
+    });
+
+    // Reject COD when order exceeds configured cod_max_order_minor
+    await expect(
+      handleCreateOrder({
+        adminClient: db,
+        actorUser: { id: 'cust-1', full_name: 'Ananya', email: 'a@example.com' },
+        body: {
+          addressId: 'addr-1',
+          paymentMethod: 'cod',
+          idempotencyKey: 'cod-too-high',
+          items: [{ variantId: 'var-1', quantity: 2 }],
+        },
+        razorpayConfig: rzpConfig,
+      }),
+    ).rejects.toThrow(/exceeds the maximum permitted Cash on Delivery limit/);
+
+    // Place valid COD order -> confirmed fulfilment, cod_pending payment (NOT paid!)
+    const codRes = await handleCreateOrder({
+      adminClient: db,
+      actorUser: { id: 'cust-1', full_name: 'Ananya', email: 'a@example.com' },
+      body: {
+        addressId: 'addr-1',
+        paymentMethod: 'cod',
+        idempotencyKey: 'cod-ok-1',
+        items: [{ variantId: 'var-1', quantity: 1 }],
+      },
+      razorpayConfig: rzpConfig,
+    });
+
+    expect(codRes.paymentMethod).toBe('cod');
+    // 50,000 INR + 3% GST (1,500 INR) + 250 INR COD fee = 51,750 INR (5175000 paise)
+    expect(codRes.amountMinor).toBe(5175000);
+    expect(codRes.order.payment_status).toBe('cod_pending');
+    expect(codRes.order.status).toBe('confirmed');
+    expect(db._state.payment_attempts[0].status).toBe('cod_pending');
+
+    // Mismatched COD collection amount rejected
+    await expect(
+      handleAdminPaymentAction({
+        adminClient: db,
+        actorUser: { id: 'staff-1', email: 'ops@eloria.in', role: 'order_manager' },
+        permissions: ['orders:read', 'orders:write', 'payments:read'],
+        body: {
+          action: 'confirm_cod_collection',
+          orderId: codRes.orderId,
+          collectedAmountMinor: 100,
+        },
+        razorpayConfig: rzpConfig,
+      }),
+    ).rejects.toThrow(/must match/i);
+
+    // Authorized order_manager confirms exact COD amount -> order becomes paid & logged
+    const collected = await handleAdminPaymentAction({
+      adminClient: db,
+      actorUser: { id: 'staff-1', email: 'ops@eloria.in', role: 'order_manager' },
+      permissions: ['orders:read', 'orders:write', 'payments:read'],
+      body: {
+        action: 'confirm_cod_collection',
+        orderId: codRes.orderId,
+        collectedAmountMinor: 5175000,
+      },
+      razorpayConfig: rzpConfig,
+    });
+    expect(collected.reconciled).toBe(true);
+    expect(collected.order.payment_status).toBe('paid');
+    expect(db._state.activity_logs.some((l) => l.action === 'payment.cod_collected')).toBe(true);
   });
 });
