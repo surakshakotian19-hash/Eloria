@@ -1284,6 +1284,24 @@ begin
 end;
 $$;
 
+-- Restrict internal payment confirmation/invoice/inventory release helpers to service_role only
+revoke all on function public.next_invoice_number(text, timestamptz) from public, anon, authenticated;
+revoke all on function public.issue_order_invoice(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.confirm_order_payment(uuid, uuid, text, text, text, jsonb, uuid) from public, anon, authenticated;
+revoke all on function public.release_unpaid_order_inventory(uuid, text) from public, anon, authenticated;
+
+grant execute on function public.next_invoice_number(text, timestamptz) to service_role;
+grant execute on function public.issue_order_invoice(uuid, uuid) to service_role;
+grant execute on function public.confirm_order_payment(uuid, uuid, text, text, text, jsonb, uuid) to service_role;
+grant execute on function public.release_unpaid_order_inventory(uuid, text) to service_role;
+
+-- Allow authenticated users to invoke customer COD checkout & staff COD collection (guarded inside each RPC)
+revoke all on function public.place_cod_customer_order(uuid, jsonb, text, text) from public, anon;
+grant execute on function public.place_cod_customer_order(uuid, jsonb, text, text) to authenticated, service_role;
+
+revoke all on function public.confirm_cod_collection(uuid, bigint) from public, anon;
+grant execute on function public.confirm_cod_collection(uuid, bigint) to authenticated, service_role;
+
 
 -- ============================================================================
 -- SECTION 5: VERIFICATION QUERIES (Run after execution to confirm Step 8 DB)

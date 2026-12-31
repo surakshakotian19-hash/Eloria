@@ -222,10 +222,14 @@ export function CheckoutPage() {
       return;
     }
     setError(null);
-    const saved = await customerAccountService.saveAddress(user.id, newAddr);
-    setAddresses((prev) => [saved, ...prev]);
-    setSelectedAddressId(saved.id);
-    notify('success', 'Delivery address added.');
+    try {
+      const saved = await customerAccountService.saveAddress(user.id, newAddr);
+      setAddresses((prev) => [saved, ...prev]);
+      setSelectedAddressId(saved.id);
+      notify('success', 'Delivery address added.');
+    } catch (saveErr) {
+      setError(saveErr instanceof Error ? saveErr.message : 'Unable to save delivery address.');
+    }
   };
 
   const launchRazorpayCheckout = async (orderPayload) => {

@@ -27,7 +27,9 @@ async function fetchAuthedJson(path, { method = 'GET', body } = {}) {
 
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(json.error || `Request failed (${res.status})`);
+    const err = new Error(json.error || `Request failed (${res.status})`);
+    err.statusCode = res.status;
+    throw err;
   }
   return json;
 }
@@ -662,11 +664,14 @@ export const customerAccountService = {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
+      const status = err?.statusCode ?? 0;
       const isServerUnconfigured =
         payload?.paymentMethod === 'cod' &&
-        (msg.includes('SUPABASE_SERVICE_ROLE_KEY') ||
-          msg.includes('Server configuration error') ||
-          msg.includes('Request failed (5'));
+        (status === 0 ||
+          status === 404 ||
+          status >= 500 ||
+          msg.includes('SUPABASE_SERVICE_ROLE_KEY') ||
+          msg.includes('Server configuration error'));
 
       if (!isServerUnconfigured) {
         throw err;
