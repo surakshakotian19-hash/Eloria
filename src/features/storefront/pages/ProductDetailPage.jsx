@@ -352,6 +352,19 @@ export function ProductDetailPage() {
             </p>
           )}
 
+          {taxInfo.storeConfig?.cod_enabled &&
+            (taxInfo.storeConfig.cod_max_order_minor === null ||
+              taxInfo.storeConfig.cod_max_order_minor === undefined ||
+              (selectedVariant?.selling_price_minor ?? 0) <=
+                Number(taxInfo.storeConfig.cod_max_order_minor)) && (
+              <p className="text-xs font-medium text-olive-700">
+                ✓ Cash on Delivery (COD) available at checkout
+                {taxInfo.shippingMethod?.cod_fee_minor > 0
+                  ? ` (+${formatINR(taxInfo.shippingMethod.cod_fee_minor)} COD handling fee)`
+                  : ''}
+              </p>
+            )}
+
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 text-xs font-medium">
               Qty

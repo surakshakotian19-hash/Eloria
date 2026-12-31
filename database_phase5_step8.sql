@@ -27,7 +27,7 @@ alter table public.website_settings
   add column if not exists gstin text not null default '',
   add column if not exists invoice_prefix text not null default 'ELR',
   add column if not exists invoice_generation_trigger text not null default 'on_payment_capture',
-  add column if not exists cod_enabled boolean not null default false,
+  add column if not exists cod_enabled boolean not null default true,
   add column if not exists cod_max_order_minor bigint,
   add column if not exists razorpay_mode text not null default 'unconfigured',
   add column if not exists gst_configured boolean not null default false;
